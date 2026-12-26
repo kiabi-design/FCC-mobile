@@ -318,7 +318,7 @@ class Chat {
       // An old bridge ignores files without saying so.
       if (files.isNotEmpty && !received && _client == client) {
         items.add(ChatItem('error',
-            'Файлы не дошли: мост старый. Обновите его (вкладка «Подключить», '
+            'Файлы не дошли: мост старый. Обновите его (Настройки → Подключить, '
             'шаг 4) и перезапустите Termux.'));
       }
       if (!finished && _client == client) {

@@ -70,6 +70,7 @@ class AppConfig {
     this.haiku = '',
     this.fallbacks = '',
     this.maxOutput = 0,
+    this.theme = 'system',
     Map<String, String>? keys,
     Map<String, String>? baseUrls,
   })  : keys = keys ?? {},
@@ -87,6 +88,9 @@ class AppConfig {
 
   /// Cap for max_tokens; 0 means "pass through".
   int maxOutput;
+
+  /// 'system', 'light' or 'dark'.
+  String theme;
 
   /// provider id -> API keys, comma separated.
   final Map<String, String> keys;
@@ -137,6 +141,7 @@ class AppConfig {
         'haiku': haiku,
         'fallbacks': fallbacks,
         'maxOutput': maxOutput,
+        'theme': theme,
         'keys': keys,
         'baseUrls': baseUrls,
       };
@@ -153,6 +158,7 @@ class AppConfig {
       haiku: j['haiku'] as String? ?? '',
       fallbacks: j['fallbacks'] as String? ?? '',
       maxOutput: j['maxOutput'] as int? ?? 0,
+      theme: j['theme'] as String? ?? 'system',
       keys: Map<String, String>.from(j['keys'] as Map? ?? {}),
       baseUrls: Map<String, String>.from(j['baseUrls'] as Map? ?? {}),
     );
