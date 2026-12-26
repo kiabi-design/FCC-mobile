@@ -44,6 +44,8 @@ object EngineHolder {
                         result.success(null)
                     }
                     "termux" -> result.success(Termux.run(app, call.arguments as List<*>))
+                    "pickFiles" -> Attach.pick(call.arguments as String, result)
+                    "dictate" -> Attach.dictate(result)
                     "cacheDir" -> result.success(app.cacheDir.absolutePath)
                     "filesDir" -> result.success(app.filesDir.absolutePath)
                     "notifyUpdate" -> {
