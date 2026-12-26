@@ -38,8 +38,69 @@ class _ChatPageState extends State<ChatPage> {
         .showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Commands the app handles itself: Claude Code's own need a terminal.
+  static const local = {
+    'model': 'Выбрать модель',
+    'clear': 'Новый чат',
+    'history': 'Все чаты',
+  };
+
+  void runLocal(String name) {
+    input.clear();
+    switch (name) {
+      case 'model':
+        if (!chat.busy) unawaited(pickModel());
+      case 'clear':
+        chat.reset();
+      case 'history':
+        unawaited(Navigator.push<void>(context,
+            MaterialPageRoute(builder: (_) => HistoryPage(chat))));
+    }
+  }
+
+  /// The list that opens while a command is being typed.
+  Widget commandMenu() => ValueListenableBuilder(
+        valueListenable: input,
+        builder: (context, value, _) {
+          final text = value.text;
+          if (!text.startsWith('/') || text.contains(RegExp(r'\s'))) {
+            return const SizedBox.shrink();
+          }
+          final names = <String>{...local.keys, ...chat.commands}
+              .where((name) => name.startsWith(text.substring(1)))
+              .toList();
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
+              for (final name in names)
+                ListTile(
+                  dense: true,
+                  title: Text('/$name'),
+                  subtitle: local[name] == null ? null : Text(local[name]!),
+                  onTap: () {
+                    if (local.containsKey(name)) {
+                      runLocal(name);
+                    } else {
+                      input.value = TextEditingValue(
+                        text: '/$name ',
+                        selection:
+                            TextSelection.collapsed(offset: name.length + 2),
+                      );
+                    }
+                  },
+                ),
+            ]),
+          );
+        },
+      );
+
   void send() {
     final text = input.text;
+    final typed = text.trim();
+    if (typed.startsWith('/') && local.containsKey(typed.substring(1))) {
+      runLocal(typed.substring(1));
+      return;
+    }
     if (chat.busy || (text.trim().isEmpty && files.isEmpty)) return;
     if (files.isNotEmpty && !widget.app.connected) {
       message('Сначала нажмите «Подключить»');
@@ -90,6 +151,7 @@ class _ChatPageState extends State<ChatPage> {
           borderRadius: BorderRadius.circular(28),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          commandMenu(),
           if (files.isNotEmpty)
             Wrap(spacing: 6, children: [
               for (final name in files.keys)
@@ -173,6 +235,15 @@ class _ChatPageState extends State<ChatPage> {
     }.map((m) => m.trim()).where((m) => m.isNotEmpty);
     var picked = await choose('Модель для этого чата', {
       '': 'Из настроек',
+      // Claude Code's names; the proxy sends each to the model set for it.
+      for (final (alias, name, target) in [
+        ('opus', 'Opus', config.opus),
+        ('fable', 'Fable', config.opus),
+        ('sonnet', 'Sonnet', config.sonnet),
+        ('haiku', 'Haiku', config.haiku),
+      ])
+        alias: '$name → '
+            '${(target.trim().isEmpty ? config.model : target.trim()).split('/').last}',
       for (final m in configured) m: m,
       '*': 'Другая…',
     });
