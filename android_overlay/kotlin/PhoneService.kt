@@ -25,7 +25,6 @@ import android.widget.Toast
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.InputStream
-import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -67,7 +66,7 @@ class PhoneService : AccessibilityService() {
     override fun onServiceConnected() {
         thread {
             try {
-                val socket = ServerSocket(8084, 4, InetAddress.getByName("127.0.0.1"))
+                val socket = ServerSocket(8084, 4)
                 server = socket
                 while (true) {
                     val client = socket.accept()
@@ -130,6 +129,11 @@ class PhoneService : AccessibilityService() {
     }
 
     private fun serve(client: Socket) {
+        val saved = getSharedPreferences("fcc", Context.MODE_PRIVATE).getString("config", null)
+        val config = JSONObject(saved ?: "{}")
+        val phone = config.optString("remoteHost")
+        // Only this device, and on a TV also the phone it is paired with.
+        if (!client.inetAddress.isLoopbackAddress && client.inetAddress.hostAddress != phone) return
         client.soTimeout = 5000
         val input = BufferedInputStream(client.getInputStream())
         val target = line(input).split(" ").getOrElse(1) { "/" }
@@ -151,8 +155,7 @@ class PhoneService : AccessibilityService() {
             if (n < 0) break
             read += n
         }
-        val config = getSharedPreferences("fcc", Context.MODE_PRIVATE).getString("config", null)
-        val token = if (config == null) "" else JSONObject(config).optString("token")
+        val token = config.optString(if (phone.isEmpty()) "token" else "remoteToken")
         val answer = when {
             token.isEmpty() || auth != "Bearer $token" -> "Ошибка: неверный токен"
             paused -> "Пользователь нажал «Стоп». Прекрати управлять телефоном."
@@ -365,7 +368,7 @@ class PhoneService : AccessibilityService() {
     companion object {
         private val HELP = """
             Управление телефоном. Перед каждой командой curl нужен заголовок
-            -H "Authorization: Bearer ${'$'}ANTHROPIC_AUTH_TOKEN", адрес http://127.0.0.1:8084
+            -H "Authorization: Bearer ${'$'}ANTHROPIC_AUTH_TOKEN", адрес тот же, что у /help
             /screen               что на экране: [id] "текст" (x,y)
             /tap?id=3             нажать элемент (или /tap?x=100&y=200)
             /type?id=4            ввести текст из тела запроса: --data-binary 'текст'

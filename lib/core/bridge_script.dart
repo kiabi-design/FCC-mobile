@@ -9,6 +9,9 @@ CLAUDE = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
 PORT = int(os.environ.get("FCC_BRIDGE_PORT", "8083"))
 BUSY = threading.Lock()
 BASE = os.getcwd()
+# Other devices can connect only after: touch ~/fcc-bridge.lan
+HOST = ("0.0.0.0" if os.path.exists(os.path.expanduser("~/fcc-bridge.lan"))
+        else "127.0.0.1")
 ASKS = {}  # id -> [event, allowed]
 CURRENT = None  # output queue of the reply being streamed
 
@@ -44,6 +47,23 @@ def projects():
     return sorted(n for n in os.listdir(BASE)
                   if os.path.isdir(os.path.join(BASE, n))
                   and not n.startswith(".") and n != "uploads")
+
+
+def about(device, address):
+    """Tells Claude which device the user holds, so it controls that one."""
+    control = ("Управление через curl с заголовком Authorization: Bearer "
+               "$ANTHROPIC_AUTH_TOKEN, сначала GET /help. ")
+    if device != "tv":
+        return ("Пользователь пишет с телефона, на котором ты запущен. "
+                + control + "Телефон: http://127.0.0.1:8084.")
+    if address == "127.0.0.1":
+        return ("Пользователь пишет с телевизора, на котором ты запущен. "
+                + control + "Телевизор: http://127.0.0.1:8084.")
+    return ("Пользователь пишет с телевизора. «Экран», «это устройство», "
+            "«телевизор» означают телевизор. " + control
+            + "Телевизор: http://%s:8084. " % address
+            + "Телефон, на котором ты запущен: http://127.0.0.1:8084, "
+            "управляй им, только если пользователь прямо просит про телефон.")
 
 
 def command(mode, session, model):
@@ -98,6 +118,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/projects":
             return self.reply({"projects": projects()})
         if self.path == "/ask":
+            if self.client_address[0] != "127.0.0.1":
+                return self.send_error(403)
             return self.ask(body)
         if self.path == "/allow":
             waiting = ASKS.get(body.get("id"))
@@ -148,7 +170,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"type": "files", "count": len(paths)})
         errors = tempfile.TemporaryFile()
         process = subprocess.Popen(
-            command(body.get("mode"), body.get("session"), body.get("model")),
+            command(body.get("mode"), body.get("session"), body.get("model"))
+            + ["--append-system-prompt",
+               about(body.get("device"), self.client_address[0])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
             start_new_session=True, cwd=cwd)
         lines = CURRENT = queue.Queue()
@@ -199,5 +223,5 @@ if not TOKEN:
 if not CLAUDE:
     sys.exit("Команда claude не найдена")
 print("Мост работает. Папка проекта:", os.getcwd(), flush=True)
-ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 ''';

@@ -71,6 +71,8 @@ class AppConfig {
     this.fallbacks = '',
     this.maxOutput = 0,
     this.theme = 'system',
+    this.remoteHost = '',
+    this.remoteToken = '',
     Map<String, String>? keys,
     Map<String, String>? baseUrls,
   })  : keys = keys ?? {},
@@ -91,6 +93,9 @@ class AppConfig {
 
   /// 'system', 'light' or 'dark'.
   String theme;
+
+  /// Set on a TV that uses the bridge on a phone: its address and token.
+  String remoteHost, remoteToken;
 
   /// provider id -> API keys, comma separated.
   final Map<String, String> keys;
@@ -142,6 +147,8 @@ class AppConfig {
         'fallbacks': fallbacks,
         'maxOutput': maxOutput,
         'theme': theme,
+        'remoteHost': remoteHost,
+        'remoteToken': remoteToken,
         'keys': keys,
         'baseUrls': baseUrls,
       };
@@ -159,6 +166,8 @@ class AppConfig {
       fallbacks: j['fallbacks'] as String? ?? '',
       maxOutput: j['maxOutput'] as int? ?? 0,
       theme: j['theme'] as String? ?? 'system',
+      remoteHost: j['remoteHost'] as String? ?? '',
+      remoteToken: j['remoteToken'] as String? ?? '',
       keys: Map<String, String>.from(j['keys'] as Map? ?? {}),
       baseUrls: Map<String, String>.from(j['baseUrls'] as Map? ?? {}),
     );

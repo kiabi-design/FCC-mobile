@@ -55,11 +55,12 @@ true
 ];
 
 /// True if a bridge that accepts our token is listening.
-Future<bool> bridgeAlive(String token, {int port = 8083}) async {
+Future<bool> bridgeAlive(String token,
+    {String host = '127.0.0.1', int port = 8083}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
   try {
     final request =
-        await client.postUrl(Uri.parse('http://127.0.0.1:$port/ping'));
+        await client.postUrl(Uri.parse('http://$host:$port/ping'));
     request.headers.set('authorization', 'Bearer $token');
     request.contentLength = 0;
     final response =

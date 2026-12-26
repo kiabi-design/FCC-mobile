@@ -67,12 +67,19 @@ class AppState extends ChangeNotifier {
   late final chat = Chat(config.token, notifyListeners);
   final logs = <String>[];
 
+  var tv = false;
   var connected = false;
   var connecting = false;
 
+  bool get remote => config.remoteHost.isNotEmpty;
+
   Future<void> checkBridge() async {
-    final alive = await bridgeAlive(config.token);
-    connected = alive && server.running;
+    chat
+      ..host = remote ? config.remoteHost : '127.0.0.1'
+      ..token = remote ? config.remoteToken : config.token;
+    final alive = await bridgeAlive(chat.token, host: chat.host);
+    // With a phone as the server, the proxy runs there.
+    connected = alive && (remote || server.running);
     notifyListeners();
   }
 
@@ -82,6 +89,13 @@ class AppState extends ChangeNotifier {
     connecting = true;
     notifyListeners();
     try {
+      if (remote) {
+        if (await bridgeAlive(config.remoteToken, host: config.remoteHost)) {
+          return null;
+        }
+        return 'Телефон не отвечает. На нём должны быть включены прокси и '
+            'открыт Termux; оба устройства в одной Wi-Fi сети.';
+      }
       if (!server.running) await toggle();
       if (!server.running) return 'Прокси не запустился: см. Настройки → Сервер';
       if (await bridgeAlive(config.token)) return null;
@@ -112,6 +126,10 @@ class AppState extends ChangeNotifier {
   /// Stops the reply, the bridge in Termux and the proxy.
   Future<String?> disconnect() async {
     if (connecting) return 'Дождитесь окончания подключения';
+    if (remote) {
+      chat.stop();
+      return 'Ответ остановлен. Мост и прокси выключаются на телефоне.';
+    }
     String? error;
     try {
       if (chat.busy) {
@@ -178,15 +196,15 @@ class FccApp extends StatefulWidget {
 class _FccAppState extends State<FccApp> {
   late final AppLifecycleListener lifecycle;
 
-  var tv = false;
-
   Future<void> detectTv() async {
     final found = await platform.invokeMethod<bool>('isTv') ?? false;
     if (!found || !mounted) return;
     // A remote needs the focused control to be visible at all times.
     FocusManager.instance.highlightStrategy =
         FocusHighlightStrategy.alwaysTraditional;
-    setState(() => tv = true);
+    widget.state.tv = true;
+    widget.state.chat.device = 'tv';
+    setState(() {});
   }
 
   @override
@@ -210,7 +228,8 @@ class _FccAppState extends State<FccApp> {
       listenable: widget.state,
       builder: (context, _) => MaterialApp(
         title: 'FCC Android',
-        builder: (context, child) => tv ? TvFrame(child!) : child!,
+        builder: (context, child) =>
+            widget.state.tv ? TvFrame(child!) : child!,
         theme: appTheme(Brightness.light),
         darkTheme: appTheme(Brightness.dark),
         themeMode: switch (widget.state.config.theme) {

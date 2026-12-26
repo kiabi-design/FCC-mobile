@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'main.dart';
+import 'pair_page.dart';
 
 /// Tells Claude Code how to reach PhoneService.
 const teach = "echo 'Для управления телефоном сначала выполни: "
@@ -65,6 +66,8 @@ class SettingsScreen extends StatelessWidget {
               HomePage(state)),
           link(Icons.terminal, 'Подключить', 'Команды для Termux',
               ConnectPage(state)),
+          link(Icons.tv, 'Телефон и телевизор',
+              'Телевизор работает через Termux телефона', PairPage(state)),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.touch_app_outlined),

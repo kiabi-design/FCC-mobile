@@ -26,7 +26,11 @@ class ChatItem {
 class Chat {
   Chat(this.token, this.onChange, {this.port = 8083});
 
-  final String token;
+  String token;
+
+  /// Where the bridge is, and what kind of device this app runs on.
+  String host = '127.0.0.1';
+  String device = 'phone';
   final void Function() onChange;
   int port;
 
@@ -146,7 +150,7 @@ class Chat {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
       final request =
-          await client.postUrl(Uri.parse('http://127.0.0.1:$port$path'));
+          await client.postUrl(Uri.parse('http://$host:$port$path'));
       final data = utf8.encode(jsonEncode(body));
       request.headers.set('authorization', 'Bearer $token');
       request.contentLength = data.length;
@@ -211,7 +215,7 @@ class Chat {
     var received = false;
     try {
       final request =
-          await client.postUrl(Uri.parse('http://127.0.0.1:$port/chat'));
+          await client.postUrl(Uri.parse('http://$host:$port/chat'));
       request.headers
         ..set('authorization', 'Bearer $token')
         ..contentType = ContentType.json;
@@ -227,6 +231,7 @@ class Chat {
         'prompt': prompt.trim(),
         'session': session,
         'mode': mode,
+        'device': device,
         'project': project,
         'model': model,
       }));
