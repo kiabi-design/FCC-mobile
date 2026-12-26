@@ -43,6 +43,17 @@ List<String> bridgeArguments(int proxyPort, String token) => [
       _start,
     ];
 
+/// Ends the bridge and any claude it started. [c] keeps pkill off this shell.
+const stopArguments = [
+  '-c',
+  r'''
+pkill -f '^[^ ]*python[0-9.]* [^ ]*fcc-bridge\.py'
+pkill -f '[c]laude.* -p --output-format stream-json'
+command -v termux-wake-unlock >/dev/null && termux-wake-unlock
+true
+''',
+];
+
 /// True if a bridge that accepts our token is listening.
 Future<bool> bridgeAlive(String token, {int port = 8083}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
