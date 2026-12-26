@@ -216,7 +216,7 @@ class Chat {
     } on SocketException {
       if (_client == client) {
         items.add(ChatItem('error',
-            'Нет связи с мостом. Запустите его в Termux (вкладка «Подключить»).'));
+            'Нет связи с мостом. Нажмите «Подключить».'));
       }
     } catch (e) {
       if (_client == client) items.add(ChatItem('error', '$e'));
