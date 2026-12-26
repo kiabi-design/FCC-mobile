@@ -44,6 +44,7 @@ object EngineHolder {
                         result.success(null)
                     }
                     "cacheDir" -> result.success(app.cacheDir.absolutePath)
+                    "filesDir" -> result.success(app.filesDir.absolutePath)
                     "notifyUpdate" -> {
                         Updates.notify(app, call.arguments as String)
                         result.success(null)
