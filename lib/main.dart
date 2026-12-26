@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_drawer.dart';
 import 'chat_page.dart';
 import 'core/bridge_script.dart';
 import 'core/chat.dart';
@@ -105,6 +106,36 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Stops the reply, the bridge in Termux and the proxy.
+  Future<String?> disconnect() async {
+    if (connecting) return 'Дождитесь окончания подключения';
+    String? error;
+    try {
+      if (chat.busy) {
+        chat.stop();
+        // Lets the bridge notice and end claude itself.
+        await Future<void>.delayed(const Duration(seconds: 3));
+      }
+      final answer =
+          await platform.invokeMethod<String>('termux', stopArguments);
+      if (answer == 'permission') {
+        error = 'Разрешите запуск команд в Termux и нажмите ещё раз';
+      } else if (answer == 'started') {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (await bridgeAlive(config.token)) {
+          error = 'Мост всё ещё работает: закройте Termux вручную';
+        }
+      }
+    } catch (e) {
+      log('Отключение: $e');
+      error = 'Не удалось остановить мост: $e';
+    }
+    // The proxy is ours, so it stops even if Termux did not answer.
+    if (server.running) await toggle();
+    await checkBridge();
+    return error;
+  }
+
   void log(String line) {
     final time = DateTime.now().toIso8601String().substring(11, 19);
     logs.insert(0, '$time  $line');
@@ -172,6 +203,9 @@ class _FccAppState extends State<FccApp> {
       darkTheme: theme(Brightness.dark),
       home: Scaffold(
         appBar: AppBar(title: const Text('FCC Android')),
+        // The menu button at the top left comes with the drawer.
+        drawer:
+            AppDrawer(widget.state, (i) => setState(() => tab = i)),
         body: SafeArea(
           child: Column(children: [
             UpdateBanner(widget.state.updater),
