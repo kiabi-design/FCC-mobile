@@ -3,15 +3,23 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'diff.dart';
 import 'store.dart';
 
 /// One piece of the conversation: user text, reply text, tool call or error.
 class ChatItem {
   ChatItem(this.kind, this.text, {this.id = ''});
-  final String kind; // user | reply | tool | error
+  final String kind; // user | reply | tool | ask | error
   String text;
   final String id;
   bool failed = false;
+
+  /// Changed lines of a file tool, and whether they are unfolded.
+  String diff = '';
+  bool open = false;
+
+  /// For kind 'ask': '' while waiting, then 'yes' or 'no'.
+  String answer = '';
 }
 
 /// Talks to the bridge running next to Claude Code.
@@ -24,7 +32,11 @@ class Chat {
 
   final items = <ChatItem>[];
   String? session;
-  bool fullAccess = false;
+  /// 'read', 'ask' (confirm each change) or 'full'.
+  String mode = 'read';
+
+  /// Folder inside ~/project that Claude Code works in; empty is ~/project.
+  String project = '';
 
   /// Slash commands Claude Code runs without a terminal. It reports the real
   /// list with every reply; these are shown before the first one.
@@ -58,15 +70,19 @@ class Chat {
     title = saved['title'] as String? ?? '';
     session = saved['session'] as String?;
     model = saved['model'] as String? ?? '';
-    // Full access is never restored: it has to be switched on each time.
-    fullAccess = false;
+    // Access is never restored: it has to be switched on each time.
+    mode = 'read';
+    project = saved['project'] as String? ?? '';
     items
       ..clear()
       ..addAll([
         for (final i in saved['items'] as List? ?? const [])
           ChatItem((i as Map)['kind'] as String, i['text'] as String,
               id: i['id'] as String? ?? '')
-            ..failed = i['failed'] == true,
+            ..failed = i['failed'] == true
+            ..diff = i['diff'] as String? ?? ''
+            // A question from an earlier run can no longer be answered.
+            ..answer = i['answer'] == 'yes' ? 'yes' : 'no',
       ]);
     onChange();
   }
@@ -91,10 +107,18 @@ class Chat {
         'title': title,
         'session': session,
         'model': model,
+        'project': project,
         'updated': DateTime.now().millisecondsSinceEpoch,
         'items': [
           for (final i in items)
-            {'kind': i.kind, 'text': i.text, 'id': i.id, 'failed': i.failed},
+            {
+              'kind': i.kind,
+              'text': i.text,
+              'id': i.id,
+              'failed': i.failed,
+              'diff': i.diff,
+              'answer': i.answer,
+            },
         ],
       });
     } on FileSystemException {
@@ -112,8 +136,53 @@ class Chat {
     }
   }
 
+  void _expire() {
+    for (final item in items) {
+      if (item.kind == 'ask' && item.answer.isEmpty) item.answer = 'no';
+    }
+  }
+
+  Future<Map> _post(String path, Object body) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request =
+          await client.postUrl(Uri.parse('http://127.0.0.1:$port$path'));
+      final data = utf8.encode(jsonEncode(body));
+      request.headers.set('authorization', 'Bearer $token');
+      request.contentLength = data.length;
+      request.add(data);
+      final response = await request.close();
+      if (response.statusCode != 200) {
+        throw 'Мост старый или не принял токен: обновите его';
+      }
+      return jsonDecode(await response.transform(utf8.decoder).join()) as Map;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Folders inside ~/project.
+  Future<List<String>> projects() async =>
+      ((await _post('/projects', {}))['projects'] as List).cast<String>();
+
+  /// Answers a question of the 'ask' mode.
+  Future<void> decide(ChatItem item, bool allow) async {
+    if (item.answer.isNotEmpty) return;
+    item.answer = allow ? 'yes' : 'no';
+    onChange();
+    try {
+      await _post('/allow', {'id': item.id, 'allow': allow});
+    } catch (e) {
+      items.add(ChatItem('error', 'Ответ не дошёл до моста: $e'));
+      onChange();
+    }
+  }
+
   void stop() {
-    if (busy) _save();
+    if (busy) {
+      _expire();
+      _save();
+    }
     final client = _client;
     _client = null;
     client?.close(force: true);
@@ -157,7 +226,8 @@ class Chat {
         'files': attached,
         'prompt': prompt.trim(),
         'session': session,
-        'mode': fullAccess ? 'full' : 'read',
+        'mode': mode,
+        'project': project,
         'model': model,
       }));
       // Without a length Dart sends chunks, which the bridge does not read.
@@ -192,6 +262,13 @@ class Chat {
             if (event['subtype'] == 'init' && list is List) {
               commands = list.whereType<String>().toList();
             }
+          case 'permission':
+            final input = event['input'] as Map? ?? const {};
+            items.add(ChatItem(
+                'ask', _describe({'name': event['tool'], 'input': input}),
+                id: event['id'] as String? ?? '')
+              ..diff = diffOf(event['tool'], input)
+              ..open = true);
           case 'files':
             received = true;
           case 'stream_event':
@@ -207,7 +284,9 @@ class Chat {
             for (final block in content.whereType<Map>()) {
               if (block['type'] == 'tool_use') {
                 items.add(ChatItem('tool', _describe(block),
-                    id: block['id'] as String? ?? ''));
+                    id: block['id'] as String? ?? '')
+                  ..diff =
+                      diffOf(block['name'], block['input'] as Map? ?? const {}));
               } else if (block['type'] == 'tool_result' &&
                   block['is_error'] == true) {
                 for (final item in items) {
@@ -254,6 +333,7 @@ class Chat {
       if (_client == client) items.add(ChatItem('error', '$e'));
     } finally {
       if (_client == client) {
+        _expire();
         _save();
         _client = null;
       }

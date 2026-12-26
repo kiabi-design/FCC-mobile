@@ -1,12 +1,49 @@
 /// Runs in Termux next to Claude Code; the app copies it there as a command.
 const bridgeScript = r'''
-import base64, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
+import base64, json, os, queue, re, shlex, shutil, signal, subprocess, sys, tempfile, threading
+import urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
 CLAUDE = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
 PORT = int(os.environ.get("FCC_BRIDGE_PORT", "8083"))
 BUSY = threading.Lock()
+BASE = os.getcwd()
+ASKS = {}  # id -> [event, allowed]
+CURRENT = None  # output queue of the reply being streamed
+
+
+def hook():
+    """Run by Claude Code before a tool: asks the app and waits."""
+    allow = False
+    try:
+        request = urllib.request.Request(
+            "http://127.0.0.1:%d/ask" % PORT, sys.stdin.buffer.read(),
+            {"authorization": "Bearer " + TOKEN})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=570) as answer:
+            allow = json.load(answer)["allow"] is True
+    except Exception:
+        pass  # No answer means no.
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow" if allow else "deny",
+        "permissionDecisionReason": "Ответ пользователя в приложении"}}))
+
+
+def asking():
+    """Settings that send every changing tool call to hook()."""
+    run = "%s %s --hook" % (shlex.quote(sys.executable),
+                            shlex.quote(os.path.abspath(__file__)))
+    return json.dumps({"hooks": {"PreToolUse": [{
+        "matcher": "Bash|Edit|Write|NotebookEdit|WebFetch",
+        "hooks": [{"type": "command", "command": run, "timeout": 600}]}]}})
+
+
+def projects():
+    return sorted(n for n in os.listdir(BASE)
+                  if os.path.isdir(os.path.join(BASE, n))
+                  and not n.startswith(".") and n != "uploads")
 
 
 def command(mode, session, model):
@@ -15,6 +52,10 @@ def command(mode, session, model):
     if mode == "full":
         args += ["--permission-mode", "acceptEdits",
                  "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep"]
+    elif mode == "ask":
+        # Whatever the hook does not allow, dontAsk refuses.
+        args += ["--permission-mode", "dontAsk", "--strict-mcp-config",
+                 "--settings", asking()]
     else:
         args += ["--permission-mode", "dontAsk", "--strict-mcp-config",
                  "--settings", '{"disableAllHooks":true}',
@@ -26,8 +67,8 @@ def command(mode, session, model):
     return args
 
 
-def save_files(files):
-    folder = os.path.join(os.getcwd(), "uploads")
+def save_files(files, cwd):
+    folder = os.path.join(cwd, "uploads")
     paths = []
     for item in files:
         os.makedirs(folder, exist_ok=True)
@@ -50,9 +91,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get("authorization") != "Bearer " + TOKEN:
             return self.send_error(401)
-        if self.path != "/chat":
+        if self.path not in ("/chat", "/ask", "/allow", "/projects"):
             return self.send_error(404)
-        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        size = int(self.headers.get("content-length") or 0)
+        body = json.loads(self.rfile.read(size) or b"{}")
+        if self.path == "/projects":
+            return self.reply({"projects": projects()})
+        if self.path == "/ask":
+            return self.ask(body)
+        if self.path == "/allow":
+            waiting = ASKS.get(body.get("id"))
+            if waiting:
+                waiting[1] = body.get("allow") is True
+                waiting[0].set()
+            return self.reply({"ok": bool(waiting)})
         if not BUSY.acquire(blocking=False):
             return self.send_error(409)
         try:
@@ -60,13 +112,37 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             BUSY.release()
 
+    def reply(self, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def ask(self, call):
+        out = CURRENT
+        if out is None:
+            return self.reply({"allow": False})
+        key = uuid.uuid4().hex
+        waiting = ASKS[key] = [threading.Event(), False]
+        out.put((json.dumps({
+            "type": "permission", "id": key, "tool": call.get("tool_name"),
+            "input": call.get("tool_input")}) + "\n").encode())
+        waiting[0].wait(540)
+        del ASKS[key]
+        self.reply({"allow": waiting[1]})
+
     def run(self, body):
+        global CURRENT
+        cwd = BASE
+        if body.get("project") in projects():
+            cwd = os.path.join(BASE, body["project"])
         self.send_response(200)
         self.send_header("content-type", "application/x-ndjson")
         self.end_headers()
         prompt = body["prompt"]
         if body.get("files"):
-            paths = save_files(body["files"])
+            paths = save_files(body["files"], cwd)
             prompt += "\n\nПрикреплённые файлы (открой инструментом Read):\n"
             prompt += "\n".join(paths)
             self.send({"type": "files", "count": len(paths)})
@@ -74,8 +150,8 @@ class Handler(BaseHTTPRequestHandler):
         process = subprocess.Popen(
             command(body.get("mode"), body.get("session"), body.get("model")),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
-            start_new_session=True)
-        lines = queue.Queue()
+            start_new_session=True, cwd=cwd)
+        lines = CURRENT = queue.Queue()
 
         def read():
             for line in process.stdout:
@@ -103,6 +179,9 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass  # The app pressed "stop" or went away.
         finally:
+            CURRENT = None
+            for waiting in list(ASKS.values()):
+                waiting[0].set()
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 try:
@@ -112,6 +191,9 @@ class Handler(BaseHTTPRequestHandler):
             errors.close()
 
 
+if "--hook" in sys.argv:
+    hook()
+    sys.exit(0)
 if not TOKEN:
     sys.exit("Нет ANTHROPIC_AUTH_TOKEN: выполните шаг настройки из приложения")
 if not CLAUDE:
