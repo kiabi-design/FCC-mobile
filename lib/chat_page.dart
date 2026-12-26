@@ -364,12 +364,6 @@ class _ChatPageState extends State<ChatPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(children: [
-            IconButton(
-              icon: const Icon(Icons.history),
-              tooltip: 'История',
-              onPressed: () => unawaited(Navigator.push<void>(context,
-                  MaterialPageRoute(builder: (_) => HistoryPage(chat)))),
-            ),
             Expanded(
               child: Align(
                 alignment: Alignment.centerLeft,
@@ -391,16 +385,21 @@ class _ChatPageState extends State<ChatPage> {
               ],
               child: Chip(label: Text(modes[chat.mode]!)),
             ),
-            IconButton(
-              icon: const Icon(Icons.add_comment_outlined),
-              tooltip: 'Новый чат',
-              onPressed: chat.reset,
-            ),
           ]),
         ),
         Expanded(
           child: chat.items.isEmpty
-              ? const Center(child: Text('Чем займёмся?'))
+              ? Center(
+                  child: SingleChildScrollView(
+                    child: Column(children: [
+                      Icon(Icons.auto_awesome,
+                          size: 40, color: colors.primary),
+                      const SizedBox(height: 12),
+                      Text('Чем займёмся?',
+                          style: Theme.of(context).textTheme.headlineSmall),
+                    ]),
+                  ),
+                )
               : ListView.builder(
                   // Reversed: the view stays pinned to the newest text.
                   reverse: true,

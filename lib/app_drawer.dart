@@ -4,20 +4,17 @@ import 'package:flutter/material.dart';
 
 import 'history_page.dart';
 import 'main.dart';
+import 'settings_screen.dart';
 
 class AppDrawer extends StatelessWidget {
-  const AppDrawer(this.state, this.showTab, {super.key});
+  const AppDrawer(this.state, {super.key});
   final AppState state;
-  final void Function(int tab) showTab;
 
   @override
   Widget build(BuildContext context) {
     final chat = state.chat;
 
-    void go(int tab) {
-      Navigator.pop(context);
-      showTab(tab);
-    }
+    void close() => Navigator.pop(context);
 
     Future<void> disconnect() async {
       // Taken first: the drawer is gone by the time the answer arrives.
@@ -40,7 +37,7 @@ class AppDrawer extends StatelessWidget {
               title: const Text('Новый чат'),
               onTap: () {
                 chat.reset();
-                go(0);
+                close();
               },
             ),
             ListTile(
@@ -48,7 +45,7 @@ class AppDrawer extends StatelessWidget {
               title: const Text('Все чаты и поиск'),
               onTap: () {
                 final navigator = Navigator.of(context);
-                go(0);
+                close();
                 unawaited(navigator.push<void>(
                     MaterialPageRoute(builder: (_) => HistoryPage(chat))));
               },
@@ -64,7 +61,7 @@ class AppDrawer extends StatelessWidget {
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     onTap: () {
                       chat.open(saved);
-                      go(0);
+                      close();
                     },
                   ),
               ]),
@@ -72,8 +69,13 @@ class AppDrawer extends StatelessWidget {
             const Divider(),
             ListTile(
               leading: const Icon(Icons.tune),
-              title: const Text('Настройки агента'),
-              onTap: () => go(2),
+              title: const Text('Настройки'),
+              onTap: () {
+                final navigator = Navigator.of(context);
+                close();
+                unawaited(navigator.push<void>(MaterialPageRoute(
+                    builder: (_) => SettingsScreen(state))));
+              },
             ),
             ListTile(
               leading: const Icon(Icons.power_settings_new),

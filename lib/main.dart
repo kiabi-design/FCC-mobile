@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'app_drawer.dart';
 import 'chat_page.dart';
+import 'settings_screen.dart';
+import 'theme.dart';
 import 'core/bridge_script.dart';
 import 'core/chat.dart';
 import 'core/config.dart';
@@ -80,7 +82,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       if (!server.running) await toggle();
-      if (!server.running) return 'Прокси не запустился: см. вкладку «Сервер»';
+      if (!server.running) return 'Прокси не запустился: см. Настройки → Сервер';
       if (await bridgeAlive(config.token)) return null;
       final answer = await platform.invokeMethod<String>(
           'termux', bridgeArguments(config.port, config.token));
@@ -95,8 +97,8 @@ class AppState extends ChangeNotifier {
         await Future<void>.delayed(const Duration(seconds: 1));
         if (await bridgeAlive(config.token)) return null;
       }
-      return 'Мост не ответил. Проверьте разовую настройку на вкладке '
-          '«Подключить». Журнал в Termux: cat ~/fcc-bridge.log';
+      return 'Мост не ответил. Проверьте разовую настройку в '
+          'Настройки → Подключить. Журнал в Termux: cat ~/fcc-bridge.log';
     } catch (e) {
       log('Подключение: $e');
       return 'Не удалось запустить Termux: $e';
@@ -173,7 +175,6 @@ class FccApp extends StatefulWidget {
 }
 
 class _FccAppState extends State<FccApp> {
-  var tab = 0;
   late final AppLifecycleListener lifecycle;
 
   @override
@@ -192,45 +193,40 @@ class _FccAppState extends State<FccApp> {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness b) => ThemeData(
-          colorSchemeSeed: const Color(0xFFD97757),
-          brightness: b,
-          useMaterial3: true,
-        );
-    return MaterialApp(
-      title: 'FCC Android',
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
-      home: Scaffold(
-        appBar: AppBar(title: const Text('FCC Android')),
-        // The menu button at the top left comes with the drawer.
-        drawer:
-            AppDrawer(widget.state, (i) => setState(() => tab = i)),
-        body: SafeArea(
-          child: Column(children: [
-            UpdateBanner(widget.state.updater),
-            Expanded(
-              child: IndexedStack(index: tab, children: [
-                ChatPage(widget.state.chat, widget.state, widget.state.config,
-                    widget.state.server.listModels, widget.state),
-                HomePage(widget.state),
-                SettingsPage(widget.state),
-                ConnectPage(widget.state),
-              ]),
+    return ListenableBuilder(
+      listenable: widget.state,
+      builder: (context, _) => MaterialApp(
+        title: 'FCC Android',
+        theme: appTheme(Brightness.light),
+        darkTheme: appTheme(Brightness.dark),
+        themeMode: switch (widget.state.config.theme) {
+          'light' => ThemeMode.light,
+          'dark' => ThemeMode.dark,
+          _ => ThemeMode.system,
+        },
+        home: Scaffold(
+          appBar: AppBar(title: const Text('FCC'), actions: [
+            IconButton(
+              icon: const Icon(Icons.add_comment_outlined),
+              tooltip: 'Новый чат',
+              onPressed: widget.state.chat.reset,
             ),
           ]),
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: tab,
-          onDestinationSelected: (i) => setState(() => tab = i),
-          destinations: const [
-            NavigationDestination(
-                icon: Icon(Icons.chat_bubble_outline), label: 'Чат'),
-            NavigationDestination(icon: Icon(Icons.power), label: 'Сервер'),
-            NavigationDestination(icon: Icon(Icons.tune), label: 'Настройки'),
-            NavigationDestination(
-                icon: Icon(Icons.terminal), label: 'Подключить'),
-          ],
+          // The menu button at the top left comes with the drawer.
+          drawer: AppDrawer(widget.state),
+          body: SafeArea(
+            child: Column(children: [
+              UpdateBanner(widget.state.updater),
+              Expanded(
+                child: ChatPage(
+                    widget.state.chat,
+                    widget.state,
+                    widget.state.config,
+                    widget.state.server.listModels,
+                    widget.state),
+              ),
+            ]),
+          ),
         ),
       ),
     );
