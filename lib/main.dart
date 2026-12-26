@@ -226,10 +226,6 @@ class _FccAppState extends State<FccApp> {
           destinations: const [
             NavigationDestination(
                 icon: Icon(Icons.chat_bubble_outline), label: 'Чат'),
-            NavigationDestination(icon: Icon(Icons.power), label: 'Сервер'),
-            NavigationDestination(icon: Icon(Icons.tune), label: 'Настройки'),
-            NavigationDestination(
-                icon: Icon(Icons.terminal), label: 'Подключить'),
           ],
         ),
       ),

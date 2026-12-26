@@ -71,10 +71,21 @@ class AppDrawer extends StatelessWidget {
             ),
             const Divider(),
             ListTile(
+              leading: const Icon(Icons.power),
+              title: const Text('Сервер'),
+              onTap: () => go(1),
+            ),
+            ListTile(
               leading: const Icon(Icons.tune),
-              title: const Text('Настройки агента'),
+              title: const Text('Настройки'),
               onTap: () => go(2),
             ),
+            ListTile(
+              leading: const Icon(Icons.terminal),
+              title: const Text('Подключить'),
+              onTap: () => go(3),
+            ),
+            const Divider(),
             ListTile(
               leading: const Icon(Icons.power_settings_new),
               title: const Text('Отключить'),
