@@ -1,6 +1,6 @@
 /// Runs in Termux next to Claude Code; the app copies it there as a command.
 const bridgeScript = r'''
-import json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
+import base64, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
@@ -24,6 +24,19 @@ def command(mode, session, model):
     if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:@+-]{0,200}", model or ""):
         args += ["--model", model]
     return args
+
+
+def save_files(files):
+    folder = os.path.join(os.getcwd(), "uploads")
+    paths = []
+    for item in files:
+        os.makedirs(folder, exist_ok=True)
+        name = re.sub(r"[^\w.-]", "_", os.path.basename(item["name"]))[-80:]
+        handle, path = tempfile.mkstemp(dir=folder, suffix="-" + name)
+        with os.fdopen(handle, "wb") as out:
+            out.write(base64.b64decode(item["data"]))
+        paths.append(path)
+    return paths
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,6 +64,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("content-type", "application/x-ndjson")
         self.end_headers()
+        prompt = body["prompt"]
+        if body.get("files"):
+            paths = save_files(body["files"])
+            prompt += "\n\nПрикреплённые файлы (открой инструментом Read):\n"
+            prompt += "\n".join(paths)
+            self.send({"type": "files", "count": len(paths)})
         errors = tempfile.TemporaryFile()
         process = subprocess.Popen(
             command(body.get("mode"), body.get("session"), body.get("model")),
@@ -65,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
 
         threading.Thread(target=read, daemon=True).start()
         try:
-            process.stdin.write(body["prompt"].encode())
+            process.stdin.write(prompt.encode())
             process.stdin.close()
             while True:
                 try:
