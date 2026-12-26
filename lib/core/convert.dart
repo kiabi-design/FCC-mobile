@@ -31,7 +31,10 @@ Map<String, dynamic> toOpenAi(
     }
   }
 
-  final body = <String, dynamic>{'model': model, 'messages': _order(out)};
+  final body = <String, dynamic>{
+    'model': model,
+    'messages': _mergeUsers(_order(out)),
+  };
   if (req['max_tokens'] != null) body['max_tokens'] = req['max_tokens'];
   if (req['temperature'] != null) body['temperature'] = req['temperature'];
   if (req['top_p'] != null) body['top_p'] = req['top_p'];
@@ -208,6 +211,31 @@ List<Map<String, dynamic>> _order(List<Map<String, dynamic>> messages) {
     }
   }
   return ordered;
+}
+
+/// Claude Code adds reminders as extra user turns; strict chat templates reject
+/// two user messages in a row.
+List<Map<String, dynamic>> _mergeUsers(List<Map<String, dynamic>> messages) {
+  List<Object?> parts(Object? content) => content is List
+      ? content
+      : [
+          {'type': 'text', 'text': content},
+        ];
+  final merged = <Map<String, dynamic>>[];
+  for (final m in messages) {
+    if (m['role'] == 'user' &&
+        merged.isNotEmpty &&
+        merged.last['role'] == 'user') {
+      final a = merged.last['content'];
+      final b = m['content'];
+      merged.last['content'] = a is String && b is String
+          ? '$a\n\n$b'
+          : [...parts(a), ...parts(b)];
+    } else {
+      merged.add(m);
+    }
+  }
+  return merged;
 }
 
 /// Rough estimate, good enough for Claude Code context accounting.

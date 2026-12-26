@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../lib/core/bridge_script.dart';
+import '../lib/core/chat.dart';
 import '../lib/core/config.dart';
 import '../lib/core/server.dart';
 
@@ -224,8 +226,61 @@ Future<void> main() async {
   check('count_tokens', (jsonDecode(text) as Map)['input_tokens'] > 0, text);
 
   client.close(force: true);
+  await chatTest();
   await proxy.stop();
   await fake.close(force: true);
   stdout.writeln(failures == 0 ? 'ALL OK' : '$failures FAILED');
   exit(failures == 0 ? 0 : 1);
+}
+
+/// Real bridge script and chat client, with a stand-in for the claude binary.
+Future<void> chatTest() async {
+  final dir = await Directory.systemTemp.createTemp('fcc');
+  final bridge = File('${dir.path}/bridge.py')..writeAsStringSync(bridgeScript);
+  final claude = File('${dir.path}/claude')..writeAsStringSync(r"""#!/usr/bin/env python3
+import json, sys, time
+prompt = sys.stdin.read()
+def out(o): print(json.dumps(o), flush=True)
+out({"type": "system", "session_id": "abcdef12-3456"})
+if prompt == "slow":
+    time.sleep(60)
+out({"type": "assistant", "message": {"content": [
+    {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.txt"}}]}})
+out({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": " ".join(sys.argv[1:])}}})
+out({"type": "result", "is_error": False, "result": "x"})
+""");
+  await Process.run('chmod', ['+x', claude.path]);
+  const port = 18083;
+  final process = await Process.start('python3', [bridge.path], environment: {
+    'ANTHROPIC_AUTH_TOKEN': 't',
+    'CLAUDE_BIN': claude.path,
+    'FCC_BRIDGE_PORT': '$port',
+  });
+  await process.stdout.first;
+
+  final chat = Chat('t', () {}, port: port);
+  await chat.send('hi');
+  check('chat reply', chat.items.map((i) => i.kind).join() == 'usertoolreply',
+      chat.items.map((i) => i.text).toList());
+  check('read-only flags', chat.items.last.text.contains('--disallowedTools'));
+  chat.fullAccess = true;
+  await chat.send('again');
+  check('resume + full access',
+      chat.items.last.text.contains('--resume abcdef12-3456') &&
+          chat.items.last.text.contains('acceptEdits'));
+
+  final pending = chat.send('slow');
+  await Future<void>.delayed(const Duration(seconds: 1));
+  chat.stop();
+  await pending;
+  await Future<void>.delayed(const Duration(seconds: 6));
+  await chat.send('hi');
+  check('stop frees the bridge', chat.items.last.kind == 'reply',
+      chat.items.last.text);
+
+  final bad = Chat('wrong', () {}, port: port);
+  await bad.send('hi');
+  check('bridge auth', bad.items.last.kind == 'error');
+  process.kill();
+  await dir.delete(recursive: true);
 }

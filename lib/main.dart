@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'chat_page.dart';
+import 'core/bridge_script.dart';
+import 'core/chat.dart';
 import 'core/config.dart';
 import 'core/server.dart';
 
@@ -39,6 +42,7 @@ class AppState extends ChangeNotifier {
 
   final AppConfig config;
   late final ProxyServer server;
+  late final chat = Chat(config.token, notifyListeners);
   final logs = <String>[];
 
   void log(String line) {
@@ -95,6 +99,7 @@ class _FccAppState extends State<FccApp> {
         appBar: AppBar(title: const Text('FCC Android')),
         body: SafeArea(
           child: IndexedStack(index: tab, children: [
+            ChatPage(widget.state.chat, widget.state),
             HomePage(widget.state),
             SettingsPage(widget.state),
             ConnectPage(widget.state),
@@ -104,6 +109,8 @@ class _FccAppState extends State<FccApp> {
           selectedIndex: tab,
           onDestinationSelected: (i) => setState(() => tab = i),
           destinations: const [
+            NavigationDestination(
+                icon: Icon(Icons.chat_bubble_outline), label: 'Чат'),
             NavigationDestination(icon: Icon(Icons.power), label: 'Сервер'),
             NavigationDestination(icon: Icon(Icons.tune), label: 'Настройки'),
             NavigationDestination(
@@ -354,19 +361,19 @@ class ConnectPage extends StatelessWidget {
         final c = state.config;
         final steps = <(String, String)>[
           (
-            '1. В Termux (из F-Droid или GitHub): поставить Ubuntu',
+            '1. Если claude ещё не установлен: Ubuntu в Termux',
             'pkg update && pkg upgrade -y\n'
                 'pkg install proot-distro -y\n'
                 'proot-distro install ubuntu\n'
                 'proot-distro login ubuntu'
           ),
           (
-            '2. Внутри Ubuntu: поставить Claude Code',
+            '2. Внутри Ubuntu: Claude Code (если ещё нет)',
             'apt update && apt install -y curl git ca-certificates\n'
                 'curl -fsSL https://claude.ai/install.sh | bash'
           ),
           (
-            '3. Там же: направить его на это приложение',
+            '3. Там, где работает claude: направить его на приложение',
             "cat >> ~/.bashrc <<'EOF'\n"
                 'export PATH="\$HOME/.local/bin:\$PATH"\n'
                 'export ANTHROPIC_BASE_URL=http://127.0.0.1:${c.port}\n'
@@ -378,8 +385,14 @@ class ConnectPage extends StatelessWidget {
                 'source ~/.bashrc'
           ),
           (
-            '4. Запуск (прокси в приложении должен быть включён)',
-            'mkdir -p ~/project && cd ~/project\nclaude'
+            '4. Один раз: записать мост для чата (там же, где работает claude)',
+            "command -v python3 || pkg install -y python 2>/dev/null || apt install -y python3\n"
+                "cat > ~/fcc-bridge.py <<'FCC_EOF'\n"
+                '${bridgeScript}FCC_EOF'
+          ),
+          (
+            '5. Запуск моста перед чатом (прокси в приложении включён)',
+            'mkdir -p ~/project && cd ~/project\npython3 ~/fcc-bridge.py'
           ),
         ];
         return ListView(padding: const EdgeInsets.all(16), children: [
@@ -393,7 +406,9 @@ class ConnectPage extends StatelessWidget {
                       Text(title,
                           style: Theme.of(context).textTheme.titleSmall),
                       const SizedBox(height: 8),
-                      SelectableText(command,
+                      Text(command,
+                          maxLines: 8,
+                          overflow: TextOverflow.fade,
                           style: const TextStyle(
                               fontFamily: 'monospace', fontSize: 12)),
                       TextButton.icon(
