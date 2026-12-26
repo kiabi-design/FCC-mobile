@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'core/chat.dart';
 import 'core/config.dart';
@@ -28,13 +29,118 @@ class _ChatPageState extends State<ChatPage> {
 
   Chat get chat => widget.chat;
 
+  /// Attached and not yet sent: file name -> path.
+  final files = <String, String>{};
+
+  void message(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
   void send() {
     final text = input.text;
-    if (chat.busy || text.trim().isEmpty) return;
+    if (chat.busy || (text.trim().isEmpty && files.isEmpty)) return;
+    if (files.isNotEmpty && !widget.app.connected) {
+      message('Сначала нажмите «Подключить»');
+      return;
+    }
+    final sent = Map.of(files);
     input.clear();
+    setState(files.clear);
     // A failed request may mean the bridge is gone: show the button again.
-    unawaited(chat.send(text).then((_) => widget.app.checkBridge()));
+    unawaited(chat
+        .send(text, files: sent)
+        .then((_) => widget.app.checkBridge()));
   }
+
+  Future<void> attach() async {
+    final type = await choose('Прикрепить',
+        {'image/*': '🖼  Фото', '*/*': '📄  Файл'});
+    if (type == null) return;
+    try {
+      final picked = await platform.invokeListMethod<Map>('pickFiles', type);
+      if (!mounted) return;
+      setState(() {
+        for (final file in picked ?? const []) {
+          files[file['name'] as String] = file['path'] as String;
+        }
+      });
+    } on PlatformException catch (e) {
+      message(e.message ?? 'Не удалось прикрепить');
+    }
+  }
+
+  /// Speech is turned into text: the model cannot listen to audio.
+  Future<void> dictate() async {
+    try {
+      final said = await platform.invokeMethod<String>('dictate');
+      if (said == null || !mounted) return;
+      input.text = '${input.text} $said'.trim();
+    } on PlatformException catch (e) {
+      message(e.message ?? 'Голосовой ввод недоступен');
+    }
+  }
+
+  Widget composer(ColorScheme colors) => Container(
+        margin: const EdgeInsets.all(8),
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (files.isNotEmpty)
+            Wrap(spacing: 6, children: [
+              for (final name in files.keys)
+                InputChip(
+                  label: Text(name, overflow: TextOverflow.ellipsis),
+                  onDeleted: () => setState(() => files.remove(name)),
+                ),
+            ]),
+          TextField(
+            controller: input,
+            minLines: 1,
+            maxLines: 6,
+            decoration: const InputDecoration(
+              hintText: 'Напишите задачу',
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+            ),
+          ),
+          Row(children: [
+            IconButton.filledTonal(
+              icon: const Icon(Icons.add),
+              tooltip: 'Прикрепить',
+              onPressed: attach,
+            ),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: chat.busy ? null : pickModel,
+                  child: Text(
+                      chat.model.isEmpty
+                          ? 'Модель из настроек'
+                          : chat.model.split('/').last,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.mic_none),
+              tooltip: 'Сказать голосом',
+              onPressed: dictate,
+            ),
+            IconButton.filled(
+              icon: Icon(chat.busy ? Icons.stop : Icons.arrow_upward),
+              tooltip: chat.busy ? 'Остановить' : 'Отправить',
+              onPressed: chat.busy ? chat.stop : send,
+            ),
+          ]),
+        ]),
+      );
 
   Future<void> connect() async {
     final error = await widget.app.connect();
@@ -108,18 +214,7 @@ class _ChatPageState extends State<ChatPage> {
               onPressed: () => unawaited(Navigator.push<void>(context,
                   MaterialPageRoute(builder: (_) => HistoryPage(chat)))),
             ),
-            Expanded(
-              child: TextButton.icon(
-                icon: const Icon(Icons.expand_more),
-                label: Text(
-                    chat.model.isEmpty
-                        ? 'Модель из настроек'
-                        : chat.model.split('/').last,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                onPressed: chat.busy ? null : pickModel,
-              ),
-            ),
+            const Spacer(),
             FilterChip(
               label: Text(chat.fullAccess ? 'Всё можно' : 'Чтение'),
               selected: chat.fullAccess,
@@ -157,32 +252,7 @@ class _ChatPageState extends State<ChatPage> {
             label: Text(widget.app.connecting ? 'Подключаюсь…' : 'Подключить'),
             onPressed: widget.app.connecting ? null : connect,
           ),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(
-              child: TextField(
-                controller: input,
-                minLines: 1,
-                maxLines: 6,
-                decoration: InputDecoration(
-                  hintText: 'Напишите задачу',
-                  filled: true,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              icon: Icon(chat.busy ? Icons.stop : Icons.arrow_upward),
-              tooltip: chat.busy ? 'Остановить' : 'Отправить',
-              onPressed: chat.busy ? chat.stop : send,
-            ),
-          ]),
-        ),
+        composer(colors),
       ]),
     );
   }
