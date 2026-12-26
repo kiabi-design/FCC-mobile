@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'tv.dart';
 import 'package:flutter/services.dart';
 
 import 'app_drawer.dart';
@@ -177,9 +178,21 @@ class FccApp extends StatefulWidget {
 class _FccAppState extends State<FccApp> {
   late final AppLifecycleListener lifecycle;
 
+  var tv = false;
+
+  Future<void> detectTv() async {
+    final found = await platform.invokeMethod<bool>('isTv') ?? false;
+    if (!found || !mounted) return;
+    // A remote needs the focused control to be visible at all times.
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    setState(() => tv = true);
+  }
+
   @override
   void initState() {
     super.initState();
+    unawaited(detectTv());
     // Android may have stopped Termux while the app was in the background.
     lifecycle = AppLifecycleListener(
         onResume: () => unawaited(widget.state.checkBridge()));
@@ -197,6 +210,7 @@ class _FccAppState extends State<FccApp> {
       listenable: widget.state,
       builder: (context, _) => MaterialApp(
         title: 'FCC Android',
+        builder: (context, child) => tv ? TvFrame(child!) : child!,
         theme: appTheme(Brightness.light),
         darkTheme: appTheme(Brightness.dark),
         themeMode: switch (widget.state.config.theme) {

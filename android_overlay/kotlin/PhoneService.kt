@@ -8,6 +8,10 @@ import android.content.Intent
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.media.AudioManager
+import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +21,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
+import android.widget.Toast
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -37,6 +42,27 @@ class PhoneService : AccessibilityService() {
     @Volatile private var paused = false
     private val main = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (!paused) removeButton() }
+
+    private var backs = 0
+    private var lastBack = 0L
+
+    /** A remote cannot press the overlay: Back three times in a row stops the agent. */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount == 0) {
+            val now = SystemClock.uptimeMillis()
+            backs = if (now - lastBack < 800) backs + 1 else 1
+            lastBack = now
+            if (backs == 3) {
+                backs = 0
+                paused = !paused
+                button?.text = if (paused) "▶ Разрешить" else "■ Стоп агент"
+                Toast.makeText(this, if (paused) "Агент остановлен" else "Агенту снова можно",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
+        return false
+    }
 
     override fun onServiceConnected() {
         thread {
@@ -156,7 +182,57 @@ class PhoneService : AccessibilityService() {
         "/home" -> done(performGlobalAction(GLOBAL_ACTION_HOME))
         "/apps" -> apps()
         "/open" -> open(query["app"] ?: "")
+        "/key" -> key(query["name"] ?: "")
+        "/focus" -> node(query)?.let { done(it.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) }
+            ?: "Элемента нет. Сначала /screen"
+        "/volume" -> volume(query["dir"] ?: "")
+        "/media" -> media(query["key"] ?: "")
         else -> "Нет такой команды. GET /help"
+    }
+
+    /** Remote control arrows. Android offers them to services from version 13. */
+    private fun key(name: String): String {
+        if (Build.VERSION.SDK_INT < 33) {
+            return "Стрелки требуют Android 13. Используй /focus?id=N и /tap?id=N"
+        }
+        if (target() == null) return "Нет приложения на экране"
+        // The arrows go to whatever has focus, so it must not be a blocked app.
+        val focused = appWindows().firstOrNull { it.isFocused }?.root?.packageName?.toString()
+        if (focused in blocked) return "Фокус в FCC или Termux: сначала открой приложение"
+        val action = when (name) {
+            "up" -> GLOBAL_ACTION_DPAD_UP
+            "down" -> GLOBAL_ACTION_DPAD_DOWN
+            "left" -> GLOBAL_ACTION_DPAD_LEFT
+            "right" -> GLOBAL_ACTION_DPAD_RIGHT
+            "ok" -> GLOBAL_ACTION_DPAD_CENTER
+            else -> return "name: up, down, left, right, ok"
+        }
+        return done(performGlobalAction(action))
+    }
+
+    private fun audio() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private fun volume(dir: String): String {
+        val change = when (dir) {
+            "up" -> AudioManager.ADJUST_RAISE
+            "down" -> AudioManager.ADJUST_LOWER
+            "mute" -> AudioManager.ADJUST_TOGGLE_MUTE
+            else -> return "dir: up, down, mute"
+        }
+        audio().adjustStreamVolume(AudioManager.STREAM_MUSIC, change, AudioManager.FLAG_SHOW_UI)
+        return "OK"
+    }
+
+    private fun media(name: String): String {
+        val code = when (name) {
+            "playpause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> return "key: playpause, next, previous"
+        }
+        audio().dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio().dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        return "OK"
     }
 
     private fun done(ok: Boolean) = if (ok) "OK. Проверь результат: /screen" else "Не получилось"
@@ -269,8 +345,9 @@ class PhoneService : AccessibilityService() {
     }
 
     private fun apps(): String {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(launcher, 0)
+        return listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)
+            .flatMap { packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
+            .distinctBy { it.activityInfo.packageName }
             .filter { it.activityInfo.packageName !in blocked }
             .map { "${it.loadLabel(packageManager)} = ${it.activityInfo.packageName}" }
             .sorted().joinToString("\n")
@@ -278,7 +355,9 @@ class PhoneService : AccessibilityService() {
 
     private fun open(name: String): String {
         if (name in blocked) return "Это приложение открывать нельзя"
-        val intent = packageManager.getLaunchIntentForPackage(name) ?: return "Нет такого приложения: /apps"
+        val intent = packageManager.getLaunchIntentForPackage(name)
+            ?: packageManager.getLeanbackLaunchIntentForPackage(name)
+            ?: return "Нет такого приложения: /apps"
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
         return done(true)
     }
@@ -293,6 +372,10 @@ class PhoneService : AccessibilityService() {
             /swipe?dir=up         листать: up, down, left, right
             /back  /home          системные кнопки
             /apps                 список приложений
+            /key?name=ok          пульт: up, down, left, right, ok (Android 13+)
+            /focus?id=3           перевести фокус на элемент (телевизор)
+            /volume?dir=up        громкость: up, down, mute
+            /media?key=playpause  плеер: playpause, next, previous
             /open?app=ПАКЕТ       открыть приложение
             После действия проверяй экран. Перед отправкой сообщения, покупкой
             или удалением спроси пользователя и дождись ответа.

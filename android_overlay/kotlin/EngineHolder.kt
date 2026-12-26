@@ -51,6 +51,8 @@ object EngineHolder {
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         result.success(null)
                     }
+                    "isTv" -> result.success(
+                        app.packageManager.hasSystemFeature("android.software.leanback"))
                     "cacheDir" -> result.success(app.cacheDir.absolutePath)
                     "filesDir" -> result.success(app.filesDir.absolutePath)
                     "notifyUpdate" -> {
