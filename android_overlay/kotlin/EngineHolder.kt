@@ -46,6 +46,11 @@ object EngineHolder {
                     "termux" -> result.success(Termux.run(app, call.arguments as List<*>))
                     "pickFiles" -> Attach.pick(call.arguments as String, result)
                     "dictate" -> Attach.dictate(result)
+                    "accessibility" -> {
+                        app.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(null)
+                    }
                     "cacheDir" -> result.success(app.cacheDir.absolutePath)
                     "filesDir" -> result.success(app.filesDir.absolutePath)
                     "notifyUpdate" -> {

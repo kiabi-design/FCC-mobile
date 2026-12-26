@@ -1,8 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'main.dart';
+
+/// Tells Claude Code how to reach PhoneService.
+const teach = "echo 'Для управления телефоном сначала выполни: "
+    "curl -s -H \"Authorization: Bearer \$ANTHROPIC_AUTH_TOKEN\" "
+    "http://127.0.0.1:8084/help' >> /root/project/CLAUDE.md";
 
 /// Everything that is not the chat.
 class SettingsScreen extends StatelessWidget {
@@ -59,6 +65,25 @@ class SettingsScreen extends StatelessWidget {
               HomePage(state)),
           link(Icons.terminal, 'Подключить', 'Команды для Termux',
               ConnectPage(state)),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.touch_app_outlined),
+            title: const Text('Управление телефоном'),
+            subtitle: const Text(
+                'Включить службу «FCC» в спец. возможностях. Агент увидит '
+                'всё на экране, это уйдёт провайдеру модели.'),
+            onTap: () => unawaited(platform.invokeMethod('accessibility')),
+          ),
+          ListTile(
+            leading: const Icon(Icons.copy),
+            title: const Text('Скопировать команду для агента'),
+            subtitle: const Text('Выполнить один раз в Ubuntu'),
+            onTap: () {
+              unawaited(Clipboard.setData(const ClipboardData(text: teach)));
+              ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Скопировано')));
+            },
+          ),
         ]),
       ),
     );
