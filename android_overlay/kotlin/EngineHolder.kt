@@ -43,6 +43,7 @@ object EngineHolder {
                         app.stopService(Intent(app, ProxyService::class.java))
                         result.success(null)
                     }
+                    "termux" -> result.success(Termux.run(app, call.arguments as List<*>))
                     "cacheDir" -> result.success(app.cacheDir.absolutePath)
                     "filesDir" -> result.success(app.filesDir.absolutePath)
                     "notifyUpdate" -> {
