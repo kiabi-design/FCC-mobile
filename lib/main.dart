@@ -1,0 +1,412 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'core/config.dart';
+import 'core/server.dart';
+
+const platform = MethodChannel('fcc/android');
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  AppConfig config;
+  try {
+    final saved = await platform.invokeMethod<String>('load');
+    config = saved == null
+        ? AppConfig(token: newToken())
+        : AppConfig.fromJson(jsonDecode(saved) as Map<String, dynamic>);
+  } catch (_) {
+    config = AppConfig(token: newToken());
+  }
+  final state = AppState(config);
+  await state.save();
+  runApp(FccApp(state));
+}
+
+class AppState extends ChangeNotifier {
+  AppState(this.config) {
+    server = ProxyServer(config, log);
+    // "Stop" pressed in the notification.
+    platform.setMethodCallHandler((call) async {
+      if (call.method == 'stopped') {
+        await server.stop();
+        notifyListeners();
+      }
+    });
+  }
+
+  final AppConfig config;
+  late final ProxyServer server;
+  final logs = <String>[];
+
+  void log(String line) {
+    final time = DateTime.now().toIso8601String().substring(11, 19);
+    logs.insert(0, '$time  $line');
+    if (logs.length > 200) logs.removeLast();
+    notifyListeners();
+  }
+
+  Future<void> save() async {
+    await platform.invokeMethod('save', jsonEncode(config.toJson()));
+    notifyListeners();
+  }
+
+  Future<void> toggle() async {
+    try {
+      if (server.running) {
+        await server.stop();
+        await platform.invokeMethod('stopService');
+      } else {
+        await server.start();
+        await platform.invokeMethod('startService', config.port);
+      }
+    } catch (e) {
+      log('Ошибка: $e');
+    }
+    notifyListeners();
+  }
+}
+
+class FccApp extends StatefulWidget {
+  const FccApp(this.state, {super.key});
+  final AppState state;
+
+  @override
+  State<FccApp> createState() => _FccAppState();
+}
+
+class _FccAppState extends State<FccApp> {
+  var tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    ThemeData theme(Brightness b) => ThemeData(
+          colorSchemeSeed: const Color(0xFFD97757),
+          brightness: b,
+          useMaterial3: true,
+        );
+    return MaterialApp(
+      title: 'FCC Android',
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      home: Scaffold(
+        appBar: AppBar(title: const Text('FCC Android')),
+        body: SafeArea(
+          child: IndexedStack(index: tab, children: [
+            HomePage(widget.state),
+            SettingsPage(widget.state),
+            ConnectPage(widget.state),
+          ]),
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (i) => setState(() => tab = i),
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.power), label: 'Сервер'),
+            NavigationDestination(icon: Icon(Icons.tune), label: 'Настройки'),
+            NavigationDestination(
+                icon: Icon(Icons.terminal), label: 'Подключить'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HomePage extends StatelessWidget {
+  const HomePage(this.state, {super.key});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final on = state.server.running;
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          Card(
+            child: SwitchListTile(
+              title: Text(on ? 'Прокси работает' : 'Прокси выключен'),
+              subtitle: Text(on
+                  ? 'http://127.0.0.1:${state.server.port}\n${state.config.model}'
+                  : state.config.model),
+              value: on,
+              onChanged: (_) => state.toggle(),
+            ),
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.battery_saver),
+            label: const Text('Отключить экономию батареи для приложения'),
+            onPressed: () => platform.invokeMethod('batterySettings'),
+          ),
+          const SizedBox(height: 8),
+          Text('Журнал', style: Theme.of(context).textTheme.titleMedium),
+          for (final line in state.logs)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: SelectableText(line,
+                  style:
+                      const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage(this.state, {super.key});
+  final AppState state;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  AppConfig get config => widget.state.config;
+
+  late var provider = providerById(config.model.split('/').first)?.id ??
+      providers.first.id;
+  late final key = TextEditingController(text: config.keys[provider] ?? '');
+  late final url = TextEditingController(text: config.baseUrlFor(provider));
+  late final model = TextEditingController(text: config.model);
+  late final opus = TextEditingController(text: config.opus);
+  late final sonnet = TextEditingController(text: config.sonnet);
+  late final haiku = TextEditingController(text: config.haiku);
+  late final fallbacks = TextEditingController(text: config.fallbacks);
+  late final maxOutput =
+      TextEditingController(text: '${config.maxOutput}');
+  late final port = TextEditingController(text: '${config.port}');
+  late var lan = config.lan;
+  var loading = false;
+
+  void message(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void storeProvider() {
+    config.keys[provider] = key.text.trim();
+    final custom = url.text.trim();
+    if (custom.isEmpty || custom == providerById(provider)!.baseUrl) {
+      config.baseUrls.remove(provider);
+    } else {
+      config.baseUrls[provider] = custom;
+    }
+  }
+
+  Future<void> save() async {
+    storeProvider();
+    config
+      ..model = model.text.trim()
+      ..opus = opus.text.trim()
+      ..sonnet = sonnet.text.trim()
+      ..haiku = haiku.text.trim()
+      ..fallbacks = fallbacks.text.trim()
+      ..maxOutput = int.tryParse(maxOutput.text) ?? 0
+      ..port = int.tryParse(port.text) ?? 8082
+      ..lan = lan;
+    await widget.state.save();
+    message('Сохранено. Порт и LAN применятся после перезапуска сервера.');
+  }
+
+  Future<void> pickModel(TextEditingController target) async {
+    storeProvider();
+    final id = provider;
+    setState(() => loading = true);
+    try {
+      final models = await widget.state.server.listModels(id);
+      if (!mounted) return;
+      final chosen = await showDialog<String>(
+          context: context, builder: (_) => ModelDialog(models));
+      if (chosen != null) target.text = '$id/$chosen';
+    } catch (e) {
+      message('Не удалось получить список: $e');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Widget field(TextEditingController c, String label,
+          {bool secret = false, int lines = 1, bool pick = false}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          obscureText: secret,
+          maxLines: lines,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: label,
+            border: const OutlineInputBorder(),
+            suffixIcon: pick
+                ? IconButton(
+                    icon: const Icon(Icons.list),
+                    tooltip: 'Выбрать из списка',
+                    onPressed: loading ? null : () => pickModel(c),
+                  )
+                : null,
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        DropdownButton<String>(
+          isExpanded: true,
+          value: provider,
+          items: [
+            for (final p in providers)
+              DropdownMenuItem(value: p.id, child: Text(p.name)),
+          ],
+          onChanged: (id) {
+            if (id == null) return;
+            storeProvider();
+            setState(() {
+              provider = id;
+              key.text = config.keys[id] ?? '';
+              url.text = config.baseUrlFor(id);
+            });
+          },
+        ),
+        const SizedBox(height: 12),
+        field(key, 'API-ключ (несколько — через запятую)', secret: true),
+        field(url, 'Base URL'),
+        if (loading) const LinearProgressIndicator(),
+        const SizedBox(height: 8),
+        const Text('Модель пишется как provider/model. Кнопка списка берёт '
+            'модели выбранного выше провайдера.'),
+        const SizedBox(height: 12),
+        field(model, 'Основная модель', pick: true),
+        field(opus, 'Для Opus / Fable (необязательно)', pick: true),
+        field(sonnet, 'Для Sonnet (необязательно)', pick: true),
+        field(haiku, 'Для Haiku (необязательно)', pick: true),
+        field(fallbacks, 'Запасные модели, по одной в строке', lines: 3),
+        field(maxOutput, 'Лимит max_tokens (0 — без лимита)'),
+        field(port, 'Порт'),
+        SwitchListTile(
+          title: const Text('Доступ из локальной сети'),
+          subtitle: const Text('Без шифрования: только в своей Wi-Fi сети'),
+          value: lan,
+          onChanged: (v) => setState(() => lan = v),
+        ),
+        FilledButton(onPressed: save, child: const Text('Сохранить')),
+      ]),
+    );
+  }
+}
+
+class ModelDialog extends StatefulWidget {
+  const ModelDialog(this.models, {super.key});
+  final List<String> models;
+
+  @override
+  State<ModelDialog> createState() => _ModelDialogState();
+}
+
+class _ModelDialogState extends State<ModelDialog> {
+  var query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final found = widget.models
+        .where((m) => m.toLowerCase().contains(query.toLowerCase()))
+        .toList();
+    return Dialog(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(children: [
+          TextField(
+            decoration: const InputDecoration(labelText: 'Поиск'),
+            onChanged: (v) => setState(() => query = v),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: found.length,
+              itemBuilder: (context, i) => ListTile(
+                title: Text(found[i]),
+                onTap: () => Navigator.pop(context, found[i]),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class ConnectPage extends StatelessWidget {
+  const ConnectPage(this.state, {super.key});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final c = state.config;
+        final steps = <(String, String)>[
+          (
+            '1. В Termux (из F-Droid или GitHub): поставить Ubuntu',
+            'pkg update && pkg upgrade -y\n'
+                'pkg install proot-distro -y\n'
+                'proot-distro install ubuntu\n'
+                'proot-distro login ubuntu'
+          ),
+          (
+            '2. Внутри Ubuntu: поставить Claude Code',
+            'apt update && apt install -y curl git ca-certificates\n'
+                'curl -fsSL https://claude.ai/install.sh | bash'
+          ),
+          (
+            '3. Там же: направить его на это приложение',
+            "cat >> ~/.bashrc <<'EOF'\n"
+                'export PATH="\$HOME/.local/bin:\$PATH"\n'
+                'export ANTHROPIC_BASE_URL=http://127.0.0.1:${c.port}\n'
+                'export ANTHROPIC_AUTH_TOKEN=${c.token}\n'
+                'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n'
+                'export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1\n'
+                'EOF\n'
+                "[ -f ~/.claude.json ] || echo '{\"hasCompletedOnboarding\":true}' > ~/.claude.json\n"
+                'source ~/.bashrc'
+          ),
+          (
+            '4. Запуск (прокси в приложении должен быть включён)',
+            'mkdir -p ~/project && cd ~/project\nclaude'
+          ),
+        ];
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          for (final (title, command) in steps)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: Theme.of(context).textTheme.titleSmall),
+                      const SizedBox(height: 8),
+                      SelectableText(command,
+                          style: const TextStyle(
+                              fontFamily: 'monospace', fontSize: 12)),
+                      TextButton.icon(
+                        icon: const Icon(Icons.copy),
+                        label: const Text('Копировать'),
+                        onPressed: () => unawaited(Clipboard.setData(
+                            ClipboardData(text: command))),
+                      ),
+                    ]),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+}
