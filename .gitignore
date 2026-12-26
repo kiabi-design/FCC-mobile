@@ -2,3 +2,6 @@ android/
 build/
 .dart_tool/
 pubspec.lock
+*.p12
+*.jks
+signing-secrets.txt
