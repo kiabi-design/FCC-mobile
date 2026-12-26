@@ -7,6 +7,7 @@ import '../lib/core/bridge_script.dart';
 import '../lib/core/chat.dart';
 import '../lib/core/config.dart';
 import '../lib/core/server.dart';
+import '../lib/core/update.dart';
 
 var failures = 0;
 void check(String name, bool ok, [Object? detail]) {
@@ -227,6 +228,7 @@ Future<void> main() async {
 
   client.close(force: true);
   await chatTest();
+  await updateTest();
   await proxy.stop();
   await fake.close(force: true);
   stdout.writeln(failures == 0 ? 'ALL OK' : '$failures FAILED');
@@ -283,4 +285,34 @@ out({"type": "result", "is_error": False, "result": "x"})
   check('bridge auth', bad.items.last.kind == 'error');
   process.kill();
   await dir.delete(recursive: true);
+}
+
+Future<void> updateTest() async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  final base = 'http://127.0.0.1:${server.port}';
+  server.listen((r) async {
+    if (r.uri.path == '/app.apk') {
+      r.response.write('APKDATA');
+    } else {
+      r.response.write(jsonEncode({
+        'tag_name': 'v1.10.0',
+        'body': 'notes',
+        'assets': [
+          {'name': 'app.apk', 'size': 7, 'browser_download_url': '$base/app.apk'}
+        ],
+      }));
+    }
+    await r.response.close();
+  });
+  check('version compare',
+      isNewer('v1.10.0', '1.9.9') && !isNewer('v1.0.0', '1.0.0'));
+  final found = await findUpdate('a/b', '1.9.0', api: base);
+  check('update found', found?.version == '1.10.0');
+  check('no update when current',
+      await findUpdate('a/b', '1.10.0', api: base) == null);
+  final file = File('${Directory.systemTemp.path}/fcc-update.apk');
+  await download(found!, file, (_) {});
+  check('download', file.readAsStringSync() == 'APKDATA');
+  file.deleteSync();
+  await server.close(force: true);
 }

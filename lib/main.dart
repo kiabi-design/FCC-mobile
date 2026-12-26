@@ -9,6 +9,7 @@ import 'core/bridge_script.dart';
 import 'core/chat.dart';
 import 'core/config.dart';
 import 'core/server.dart';
+import 'updater.dart';
 
 const platform = MethodChannel('fcc/android');
 
@@ -25,6 +26,7 @@ Future<void> main() async {
   }
   final state = AppState(config);
   await state.save();
+  state.updater.start();
   runApp(FccApp(state));
 }
 
@@ -36,11 +38,14 @@ class AppState extends ChangeNotifier {
       if (call.method == 'stopped') {
         await server.stop();
         notifyListeners();
+      } else if (call.method == 'installError') {
+        updater.fail('Не установилось: ${call.arguments}');
       }
     });
   }
 
   final AppConfig config;
+  final updater = Updater(platform);
   late final ProxyServer server;
   late final chat = Chat(config.token, notifyListeners);
   final logs = <String>[];
@@ -98,11 +103,16 @@ class _FccAppState extends State<FccApp> {
       home: Scaffold(
         appBar: AppBar(title: const Text('FCC Android')),
         body: SafeArea(
-          child: IndexedStack(index: tab, children: [
-            ChatPage(widget.state.chat, widget.state),
-            HomePage(widget.state),
-            SettingsPage(widget.state),
-            ConnectPage(widget.state),
+          child: Column(children: [
+            UpdateBanner(widget.state.updater),
+            Expanded(
+              child: IndexedStack(index: tab, children: [
+                ChatPage(widget.state.chat, widget.state),
+                HomePage(widget.state),
+                SettingsPage(widget.state),
+                ConnectPage(widget.state),
+              ]),
+            ),
           ]),
         ),
         bottomNavigationBar: NavigationBar(
@@ -147,6 +157,17 @@ class HomePage extends StatelessWidget {
             icon: const Icon(Icons.battery_saver),
             label: const Text('Отключить экономию батареи для приложения'),
             onPressed: () => platform.invokeMethod('batterySettings'),
+          ),
+          ListenableBuilder(
+            listenable: state.updater,
+            builder: (context, _) => ListTile(
+              title: const Text('Версия $appVersion'),
+              subtitle: Text(state.updater.status),
+              trailing: TextButton(
+                onPressed: () => unawaited(state.updater.check(manual: true)),
+                child: const Text('Проверить обновления'),
+              ),
+            ),
           ),
           const SizedBox(height: 8),
           Text('Журнал', style: Theme.of(context).textTheme.titleMedium),

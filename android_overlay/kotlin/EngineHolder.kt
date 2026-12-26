@@ -2,11 +2,16 @@ package com.fcc.fcc_android
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import kotlin.concurrent.thread
 
 object EngineHolder {
     private var engine: FlutterEngine? = null
@@ -37,6 +42,33 @@ object EngineHolder {
                     "stopService" -> {
                         app.stopService(Intent(app, ProxyService::class.java))
                         result.success(null)
+                    }
+                    "cacheDir" -> result.success(app.cacheDir.absolutePath)
+                    "notifyUpdate" -> {
+                        Updates.notify(app, call.arguments as String)
+                        result.success(null)
+                    }
+                    "install" -> {
+                        if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+                            app.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + app.packageName)
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                            result.success("permission")
+                        } else {
+                            val path = call.arguments as String
+                            val main = Handler(Looper.getMainLooper())
+                            thread {
+                                try {
+                                    Updates.install(app, File(path))
+                                    main.post { result.success("started") }
+                                } catch (e: Exception) {
+                                    main.post { result.error("install", e.message, null) }
+                                }
+                            }
+                        }
                     }
                     "batterySettings" -> {
                         app.startActivity(
