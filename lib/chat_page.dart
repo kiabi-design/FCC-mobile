@@ -211,6 +211,91 @@ class _ChatPageState extends State<ChatPage> {
         content: Text(error), duration: const Duration(seconds: 10)));
   }
 
+  static const modes = {
+    'read': 'Чтение',
+    'ask': 'Спрашивать',
+    'full': 'Всё можно',
+  };
+
+  Future<void> pickProject() async {
+    try {
+      final names = await chat.projects();
+      if (!mounted) return;
+      final picked = await choose('Папка проекта', {
+        '': 'project (общая)',
+        for (final name in names) name: name,
+      });
+      if (picked == null || picked == chat.project || !mounted) return;
+      // A Claude Code session belongs to its folder, so a new chat starts.
+      chat.reset();
+      setState(() => chat.project = picked);
+    } catch (e) {
+      message(e is String ? e : 'Нет связи с мостом: нажмите «Подключить»');
+    }
+  }
+
+  /// Removed lines in red, added in green.
+  Widget diffView(String diff, ColorScheme colors) => Container(
+        width: double.infinity,
+        constraints: const BoxConstraints(maxHeight: 320),
+        margin: const EdgeInsets.only(top: 4),
+        decoration: BoxDecoration(
+          border: Border.all(color: colors.outlineVariant),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(8),
+          child: SelectableText.rich(TextSpan(
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            children: [
+              for (final line in diff.split('\n'))
+                TextSpan(
+                  text: '$line\n',
+                  style: line.startsWith('+')
+                      ? TextStyle(
+                          backgroundColor: Colors.green.withValues(alpha: 0.2))
+                      : line.startsWith('-')
+                          ? TextStyle(
+                              backgroundColor:
+                                  Colors.red.withValues(alpha: 0.2))
+                          : null,
+                ),
+            ],
+          )),
+        ),
+      );
+
+  Widget question(ChatItem item, ColorScheme colors) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Разрешить действие?'),
+            const SizedBox(height: 4),
+            // In full: nobody should approve a command they cannot read.
+            SelectableText(item.text,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            if (item.diff.isNotEmpty) diffView(item.diff, colors),
+            const SizedBox(height: 8),
+            if (item.answer.isEmpty)
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                TextButton(
+                  onPressed: () => unawaited(chat.decide(item, false)),
+                  child: const Text('Отклонить'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => unawaited(chat.decide(item, true)),
+                  child: const Text('Разрешить'),
+                ),
+              ])
+            else
+              Text(item.answer == 'yes' ? 'Разрешено' : 'Не разрешено',
+                  style: TextStyle(color: colors.outline)),
+          ]),
+        ),
+      );
+
   Future<String?> choose(String title, Map<String, String> options) =>
       showDialog<String>(
         context: context,
@@ -285,13 +370,26 @@ class _ChatPageState extends State<ChatPage> {
               onPressed: () => unawaited(Navigator.push<void>(context,
                   MaterialPageRoute(builder: (_) => HistoryPage(chat)))),
             ),
-            const Spacer(),
-            FilterChip(
-              label: Text(chat.fullAccess ? 'Всё можно' : 'Чтение'),
-              selected: chat.fullAccess,
-              onSelected: chat.busy
-                  ? null
-                  : (v) => setState(() => chat.fullAccess = v),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.folder_outlined),
+                  label: Text(chat.project.isEmpty ? 'project' : chat.project,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onPressed: chat.busy ? null : pickProject,
+                ),
+              ),
+            ),
+            PopupMenuButton<String>(
+              enabled: !chat.busy,
+              initialValue: chat.mode,
+              onSelected: (v) => setState(() => chat.mode = v),
+              itemBuilder: (_) => [
+                for (final m in modes.entries)
+                  PopupMenuItem(value: m.key, child: Text(m.value)),
+              ],
+              child: Chip(label: Text(modes[chat.mode]!)),
             ),
             IconButton(
               icon: const Icon(Icons.add_comment_outlined),
@@ -343,20 +441,38 @@ class _ChatPageState extends State<ChatPage> {
             child: SelectableText(item.text),
           ),
         );
+      case 'ask':
+        return question(item, colors);
       case 'tool':
+        final foldable = item.diff.isNotEmpty;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(children: [
-            Icon(item.failed ? Icons.error_outline : Icons.build_circle_outlined,
-                size: 18, color: item.failed ? colors.error : colors.primary),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(item.text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+          child: Column(children: [
+            InkWell(
+              onTap: foldable
+                  ? () => setState(() => item.open = !item.open)
+                  : null,
+              child: Row(children: [
+                Icon(
+                    item.failed
+                        ? Icons.error_outline
+                        : Icons.build_circle_outlined,
+                    size: 18,
+                    color: item.failed ? colors.error : colors.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(item.text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontFamily: 'monospace', fontSize: 12)),
+                ),
+                if (foldable)
+                  Icon(item.open ? Icons.expand_less : Icons.expand_more,
+                      size: 18),
+              ]),
             ),
+            if (foldable && item.open) diffView(item.diff, colors),
           ]),
         );
       case 'error':
