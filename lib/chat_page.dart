@@ -5,12 +5,15 @@ import 'package:flutter/material.dart';
 import 'core/chat.dart';
 import 'core/config.dart';
 import 'history_page.dart';
+import 'main.dart';
 import 'markdown_view.dart';
 import 'model_dialog.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage(this.chat, this.changes, this.config, this.listModels,
+      this.app,
       {super.key});
+  final AppState app;
   final Chat chat;
   final AppConfig config;
   final Future<List<String>> Function(String provider) listModels;
@@ -29,7 +32,15 @@ class _ChatPageState extends State<ChatPage> {
     final text = input.text;
     if (chat.busy || text.trim().isEmpty) return;
     input.clear();
-    unawaited(chat.send(text));
+    // A failed request may mean the bridge is gone: show the button again.
+    unawaited(chat.send(text).then((_) => widget.app.checkBridge()));
+  }
+
+  Future<void> connect() async {
+    final error = await widget.app.connect();
+    if (error == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(error), duration: const Duration(seconds: 10)));
   }
 
   Future<String?> choose(String title, Map<String, String> options) =>
@@ -136,6 +147,16 @@ class _ChatPageState extends State<ChatPage> {
                 ),
         ),
         if (chat.busy) const LinearProgressIndicator(),
+        if (!widget.app.connected)
+          FilledButton.tonalIcon(
+            icon: widget.app.connecting
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.link),
+            label: Text(widget.app.connecting ? 'Подключаюсь…' : 'Подключить'),
+            onPressed: widget.app.connecting ? null : connect,
+          ),
         Padding(
           padding: const EdgeInsets.all(8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [

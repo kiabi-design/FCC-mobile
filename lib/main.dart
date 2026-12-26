@@ -10,6 +10,7 @@ import 'core/chat.dart';
 import 'core/config.dart';
 import 'core/server.dart';
 import 'core/store.dart';
+import 'core/termux.dart';
 import 'model_dialog.dart';
 import 'updater.dart';
 
@@ -38,6 +39,7 @@ Future<void> main() async {
     state.log('История недоступна: $e');
   }
   state.updater.start();
+  unawaited(state.checkBridge());
   runApp(FccApp(state));
 }
 
@@ -60,6 +62,48 @@ class AppState extends ChangeNotifier {
   late final ProxyServer server;
   late final chat = Chat(config.token, notifyListeners);
   final logs = <String>[];
+
+  var connected = false;
+  var connecting = false;
+
+  Future<void> checkBridge() async {
+    final alive = await bridgeAlive(config.token);
+    connected = alive && server.running;
+    notifyListeners();
+  }
+
+  /// Starts the proxy and the bridge. Returns what went wrong, or null.
+  Future<String?> connect() async {
+    if (connecting) return null;
+    connecting = true;
+    notifyListeners();
+    try {
+      if (!server.running) await toggle();
+      if (!server.running) return 'Прокси не запустился: см. вкладку «Сервер»';
+      if (await bridgeAlive(config.token)) return null;
+      final answer = await platform.invokeMethod<String>(
+          'termux', bridgeArguments(config.port, config.token));
+      if (answer == 'missing') return 'Termux не установлен';
+      if (answer == 'permission') {
+        return 'Разрешите приложению запускать команды в Termux и нажмите ещё '
+            'раз. Если окна не было: Настройки Android → Приложения → '
+            'FCC Android → Разрешения.';
+      }
+      // Ubuntu inside Termux takes a while to start.
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (await bridgeAlive(config.token)) return null;
+      }
+      return 'Мост не ответил. Проверьте разовую настройку на вкладке '
+          '«Подключить». Журнал в Termux: cat ~/fcc-bridge.log';
+    } catch (e) {
+      log('Подключение: $e');
+      return 'Не удалось запустить Termux: $e';
+    } finally {
+      connecting = false;
+      await checkBridge();
+    }
+  }
 
   void log(String line) {
     final time = DateTime.now().toIso8601String().substring(11, 19);
@@ -99,6 +143,21 @@ class FccApp extends StatefulWidget {
 
 class _FccAppState extends State<FccApp> {
   var tab = 0;
+  late final AppLifecycleListener lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // Android may have stopped Termux while the app was in the background.
+    lifecycle = AppLifecycleListener(
+        onResume: () => unawaited(widget.state.checkBridge()));
+  }
+
+  @override
+  void dispose() {
+    lifecycle.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -119,7 +178,7 @@ class _FccAppState extends State<FccApp> {
             Expanded(
               child: IndexedStack(index: tab, children: [
                 ChatPage(widget.state.chat, widget.state, widget.state.config,
-                    widget.state.server.listModels),
+                    widget.state.server.listModels, widget.state),
                 HomePage(widget.state),
                 SettingsPage(widget.state),
                 ConnectPage(widget.state),
@@ -389,7 +448,17 @@ class ConnectPage extends StatelessWidget {
             'mkdir -p ~/project && cd ~/project\npython3 ~/fcc-bridge.py'
           ),
         ];
+        steps.insert(0, (
+          'Для кнопки «Подключить»: выполнить в Termux один раз',
+          termuxSetup
+        ));
         return ListView(padding: const EdgeInsets.all(16), children: [
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Если claude уже установлен, нужен только первый '
+                'блок. Остальное кнопка «Подключить» в чате сделает сама. '
+                'Шаги 3–5 — для запуска вручную.'),
+          ),
           for (final (title, command) in steps)
             Card(
               child: Padding(
