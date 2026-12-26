@@ -267,7 +267,7 @@ out({"type": "result", "is_error": False, "result": "x"})
   check('chat reply', chat.items.map((i) => i.kind).join() == 'usertoolreply',
       chat.items.map((i) => i.text).toList());
   check('read-only flags', chat.items.last.text.contains('--disallowedTools'));
-  chat.fullAccess = true;
+  chat.mode = 'full';
   await chat.send('again');
   check('resume + full access',
       chat.items.last.text.contains('--resume abcdef12-3456') &&
@@ -297,7 +297,7 @@ out({"type": "result", "is_error": False, "result": "x"})
       restored.items.length == chat.items.length &&
           restored.session == 'abcdef12-3456' &&
           restored.model == 'groq/llama' &&
-          !restored.fullAccess);
+          restored.mode == 'read');
   restored.rename(saved, 'new name');
   check('rename', store.list().single['title'] == 'new name');
   restored.delete(restored.id);
