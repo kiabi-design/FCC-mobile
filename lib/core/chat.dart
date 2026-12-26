@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+
+import 'store.dart';
 
 /// One piece of the conversation: user text, reply text, tool call or error.
 class ChatItem {
@@ -22,18 +25,91 @@ class Chat {
   final items = <ChatItem>[];
   String? session;
   bool fullAccess = false;
+
+  /// "provider/model" for this chat; empty means the one from settings.
+  String model = '';
+  ChatStore? store;
+  String id = _newId();
+  String title = '';
   HttpClient? _client;
 
   bool get busy => _client != null;
 
+  static String _newId() =>
+      '${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 32)}';
+
+  /// Starts a new chat; the current one stays in history.
   void reset() {
     stop();
     items.clear();
     session = null;
+    id = _newId();
+    title = '';
     onChange();
   }
 
+  void open(Map<String, dynamic> saved) {
+    stop();
+    id = saved['id'] as String;
+    title = saved['title'] as String? ?? '';
+    session = saved['session'] as String?;
+    model = saved['model'] as String? ?? '';
+    // Full access is never restored: it has to be switched on each time.
+    fullAccess = false;
+    items
+      ..clear()
+      ..addAll([
+        for (final i in saved['items'] as List? ?? const [])
+          ChatItem((i as Map)['kind'] as String, i['text'] as String,
+              id: i['id'] as String? ?? '')
+            ..failed = i['failed'] == true,
+      ]);
+    onChange();
+  }
+
+  void rename(Map<String, dynamic> saved, String name) {
+    store?.save({...saved, 'title': name});
+    if (saved['id'] == id) title = name;
+    onChange();
+  }
+
+  void delete(String chatId) {
+    if (chatId == id) reset();
+    store?.delete(chatId);
+    onChange();
+  }
+
+  void _save() {
+    if (items.isEmpty) return;
+    try {
+      store?.save({
+        'id': id,
+        'title': title,
+        'session': session,
+        'model': model,
+        'updated': DateTime.now().millisecondsSinceEpoch,
+        'items': [
+          for (final i in items)
+            {'kind': i.kind, 'text': i.text, 'id': i.id, 'failed': i.failed},
+        ],
+      });
+    } on FileSystemException {
+      // A full disk must not break the running chat.
+    }
+  }
+
+  /// The saved session no longer exists on the Claude Code side.
+  void _checkLost(String error) {
+    if (session != null && error.contains('No conversation found')) {
+      session = null;
+      items.add(ChatItem('error',
+          'Claude Code не нашёл этот разговор. Следующее сообщение начнёт '
+          'новый: прошлый контекст модель помнить не будет.'));
+    }
+  }
+
   void stop() {
+    if (busy) _save();
     final client = _client;
     _client = null;
     client?.close(force: true);
@@ -45,6 +121,11 @@ class Chat {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     _client = client;
     items.add(ChatItem('user', prompt.trim()));
+    if (title.isEmpty) {
+      final line = prompt.trim().split('\n').first;
+      title = line.length > 60 ? '${line.substring(0, 60)}…' : line;
+    }
+    _save();
     onChange();
     var finished = false;
     var streamed = false;
@@ -58,6 +139,7 @@ class Chat {
         'prompt': prompt.trim(),
         'session': session,
         'mode': fullAccess ? 'full' : 'read',
+        'model': model,
       }));
       // Without a length Dart sends chunks, which the bridge does not read.
       request.contentLength = body.length;
@@ -80,7 +162,7 @@ class Chat {
         } on FormatException {
           continue;
         }
-        if (event['session_id'] is String) {
+        if (event['session_id'] is String && event['is_error'] != true) {
           session = event['session_id'] as String;
         }
         // Messages of subagents would interleave with the main reply.
@@ -111,17 +193,26 @@ class Chat {
             finished = true;
             final text = event['result'];
             if (event['is_error'] == true) {
-              items.add(ChatItem('error', '${text ?? event['subtype']}'));
+              final detail = '${text ?? event['errors'] ?? event['subtype']}';
+              items.add(ChatItem('error', detail));
+              _checkLost(detail);
             } else if (!streamed && text is String && text.isNotEmpty) {
               _append(text);
             }
           case 'bridge_error':
-            finished = true;
-            items.add(ChatItem('error', '${event['message']}'));
+            // The result event has usually reported the same failure already.
+            if (!finished) {
+              finished = true;
+              items.add(ChatItem('error', '${event['message']}'));
+              _checkLost('${event['message']}');
+            }
         }
+        if (event['type'] != 'stream_event' && event['type'] != 'ping') _save();
         onChange();
       }
-      if (!finished) items.add(ChatItem('error', 'Связь с мостом оборвалась'));
+      if (!finished && _client == client) {
+        items.add(ChatItem('error', 'Связь с мостом оборвалась'));
+      }
     } on SocketException {
       if (_client == client) {
         items.add(ChatItem('error',
@@ -130,7 +221,10 @@ class Chat {
     } catch (e) {
       if (_client == client) items.add(ChatItem('error', '$e'));
     } finally {
-      if (_client == client) _client = null;
+      if (_client == client) {
+        _save();
+        _client = null;
+      }
       client.close(force: true);
       onChange();
     }

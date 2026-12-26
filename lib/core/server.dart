@@ -185,6 +185,7 @@ class ProxyServer {
           replayReasoning: _reasoningReplay.contains(provider),
           extras: _extras);
       body['stream'] = true;
+      if (provider == 'gemini') _signToolCalls(body);
       body['stream_options'] = {'include_usage': true};
       final limit = body['max_tokens'];
       if (config.maxOutput > 0 && limit is int && limit > config.maxOutput) {
@@ -226,6 +227,22 @@ class ProxyServer {
       }
     }
     throw last;
+  }
+
+  /// Gemini rejects replayed tool calls without a thought signature. Signatures
+  /// are lost on restart, so Google's documented placeholder stands in.
+  void _signToolCalls(Map<String, dynamic> body) {
+    for (final m in body['messages'] as List) {
+      for (final call in (m as Map)['tool_calls'] as List? ?? const []) {
+        (call as Map<String, dynamic>).putIfAbsent(
+            'extra_content',
+            () => {
+                  'google': {
+                    'thought_signature': 'skip_thought_signature_validator'
+                  }
+                });
+      }
+    }
   }
 
   bool _correct(Map<String, dynamic> body, String error) {

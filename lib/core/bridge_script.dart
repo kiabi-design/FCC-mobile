@@ -9,7 +9,7 @@ PORT = int(os.environ.get("FCC_BRIDGE_PORT", "8083"))
 BUSY = threading.Lock()
 
 
-def command(mode, session):
+def command(mode, session, model):
     args = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages"]
     if mode == "full":
@@ -21,6 +21,8 @@ def command(mode, session):
                  "--disallowedTools", "Bash,Edit,Write,NotebookEdit"]
     if re.fullmatch(r"[0-9a-fA-F-]{8,64}", session or ""):
         args += ["--resume", session]
+    if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:@+-]{0,200}", model or ""):
+        args += ["--model", model]
     return args
 
 
@@ -51,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         errors = tempfile.TemporaryFile()
         process = subprocess.Popen(
-            command(body.get("mode"), body.get("session")),
+            command(body.get("mode"), body.get("session"), body.get("model")),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
             start_new_session=True)
         lines = queue.Queue()
