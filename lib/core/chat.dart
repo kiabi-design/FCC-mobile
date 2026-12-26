@@ -26,6 +26,10 @@ class Chat {
   String? session;
   bool fullAccess = false;
 
+  /// Slash commands Claude Code runs without a terminal. It reports the real
+  /// list with every reply; these are shown before the first one.
+  List<String> commands = ['compact', 'context', 'init', 'usage'];
+
   /// "provider/model" for this chat; empty means the one from settings.
   String model = '';
   ChatStore? store;
@@ -183,6 +187,11 @@ class Chat {
         // Messages of subagents would interleave with the main reply.
         if (event['parent_tool_use_id'] != null) continue;
         switch (event['type']) {
+          case 'system':
+            final list = event['slash_commands'];
+            if (event['subtype'] == 'init' && list is List) {
+              commands = list.whereType<String>().toList();
+            }
           case 'files':
             received = true;
           case 'stream_event':
