@@ -9,6 +9,8 @@ import 'core/bridge_script.dart';
 import 'core/chat.dart';
 import 'core/config.dart';
 import 'core/server.dart';
+import 'core/store.dart';
+import 'model_dialog.dart';
 import 'updater.dart';
 
 const platform = MethodChannel('fcc/android');
@@ -26,6 +28,15 @@ Future<void> main() async {
   }
   final state = AppState(config);
   await state.save();
+  try {
+    final dir = await platform.invokeMethod<String>('filesDir');
+    final store = ChatStore('$dir/chats');
+    state.chat.store = store;
+    final saved = store.list();
+    if (saved.isNotEmpty) state.chat.open(saved.first);
+  } catch (e) {
+    state.log('История недоступна: $e');
+  }
   state.updater.start();
   runApp(FccApp(state));
 }
@@ -107,7 +118,8 @@ class _FccAppState extends State<FccApp> {
             UpdateBanner(widget.state.updater),
             Expanded(
               child: IndexedStack(index: tab, children: [
-                ChatPage(widget.state.chat, widget.state),
+                ChatPage(widget.state.chat, widget.state, widget.state.config,
+                    widget.state.server.listModels),
                 HomePage(widget.state),
                 SettingsPage(widget.state),
                 ConnectPage(widget.state),
@@ -327,45 +339,6 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         FilledButton(onPressed: save, child: const Text('Сохранить')),
       ]),
-    );
-  }
-}
-
-class ModelDialog extends StatefulWidget {
-  const ModelDialog(this.models, {super.key});
-  final List<String> models;
-
-  @override
-  State<ModelDialog> createState() => _ModelDialogState();
-}
-
-class _ModelDialogState extends State<ModelDialog> {
-  var query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final found = widget.models
-        .where((m) => m.toLowerCase().contains(query.toLowerCase()))
-        .toList();
-    return Dialog(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(children: [
-          TextField(
-            decoration: const InputDecoration(labelText: 'Поиск'),
-            onChanged: (v) => setState(() => query = v),
-          ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: found.length,
-              itemBuilder: (context, i) => ListTile(
-                title: Text(found[i]),
-                onTap: () => Navigator.pop(context, found[i]),
-              ),
-            ),
-          ),
-        ]),
-      ),
     );
   }
 }

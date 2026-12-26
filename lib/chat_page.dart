@@ -3,10 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'core/chat.dart';
+import 'core/config.dart';
+import 'history_page.dart';
+import 'markdown_view.dart';
+import 'model_dialog.dart';
 
 class ChatPage extends StatefulWidget {
-  const ChatPage(this.chat, this.changes, {super.key});
+  const ChatPage(this.chat, this.changes, this.config, this.listModels,
+      {super.key});
   final Chat chat;
+  final AppConfig config;
+  final Future<List<String>> Function(String provider) listModels;
   final Listenable changes;
 
   @override
@@ -25,6 +32,56 @@ class _ChatPageState extends State<ChatPage> {
     unawaited(chat.send(text));
   }
 
+  Future<String?> choose(String title, Map<String, String> options) =>
+      showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(title: Text(title), children: [
+          for (final o in options.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, o.key),
+              child: Text(o.value),
+            ),
+        ]),
+      );
+
+  /// Configured models first, then everything a provider with a key offers.
+  Future<void> pickModel() async {
+    final config = widget.config;
+    final configured = {
+      config.model,
+      config.opus,
+      config.sonnet,
+      config.haiku,
+      ...config.fallbacks.split('\n'),
+    }.map((m) => m.trim()).where((m) => m.isNotEmpty);
+    var picked = await choose('Модель для этого чата', {
+      '': 'Из настроек',
+      for (final m in configured) m: m,
+      '*': 'Другая…',
+    });
+    if (picked == '*' && mounted) {
+      final provider = await choose('Провайдер', {
+        for (final p in providers)
+          if (config.keysFor(p.id).isNotEmpty || p.id == 'custom') p.id: p.name,
+      });
+      if (provider == null || !mounted) return;
+      try {
+        final models = await widget.listModels(provider);
+        if (!mounted) return;
+        final model = await showDialog<String>(
+            context: context, builder: (_) => ModelDialog(models));
+        picked = model == null ? null : '$provider/$model';
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Не удалось получить список: $e')));
+        return;
+      }
+    }
+    if (picked == null || !mounted) return;
+    setState(() => chat.model = picked!);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -32,18 +89,33 @@ class _ChatPageState extends State<ChatPage> {
       listenable: widget.changes,
       builder: (context, _) => Column(children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(children: [
+            IconButton(
+              icon: const Icon(Icons.history),
+              tooltip: 'История',
+              onPressed: () => unawaited(Navigator.push<void>(context,
+                  MaterialPageRoute(builder: (_) => HistoryPage(chat)))),
+            ),
+            Expanded(
+              child: TextButton.icon(
+                icon: const Icon(Icons.expand_more),
+                label: Text(
+                    chat.model.isEmpty
+                        ? 'Модель из настроек'
+                        : chat.model.split('/').last,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
+                onPressed: chat.busy ? null : pickModel,
+              ),
+            ),
             FilterChip(
-              label: Text(chat.fullAccess
-                  ? 'Файлы и команды разрешены'
-                  : 'Только чтение'),
+              label: Text(chat.fullAccess ? 'Всё можно' : 'Чтение'),
               selected: chat.fullAccess,
               onSelected: chat.busy
                   ? null
                   : (v) => setState(() => chat.fullAccess = v),
             ),
-            const Spacer(),
             IconButton(
               icon: const Icon(Icons.add_comment_outlined),
               tooltip: 'Новый чат',
@@ -132,30 +204,7 @@ class _ChatPageState extends State<ChatPage> {
               SelectableText(item.text, style: TextStyle(color: colors.error)),
         );
       default:
-        // Odd parts between ``` fences are code.
-        final parts = item.text.split('```');
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < parts.length; i++)
-              if (parts[i].trim().isNotEmpty)
-                i.isEven
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: SelectableText(parts[i].trim()),
-                      )
-                    : Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: SelectableText(parts[i].trim(),
-                            style: const TextStyle(
-                                fontFamily: 'monospace', fontSize: 12)),
-                      ),
-          ],
-        );
+        return MarkdownView(item.text);
     }
   }
 }
