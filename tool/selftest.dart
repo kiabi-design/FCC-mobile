@@ -6,7 +6,9 @@ import 'dart:io';
 import '../lib/core/bridge_script.dart';
 import '../lib/core/chat.dart';
 import '../lib/core/config.dart';
+import '../lib/core/markdown.dart';
 import '../lib/core/server.dart';
+import '../lib/core/store.dart';
 import '../lib/core/update.dart';
 
 var failures = 0;
@@ -279,6 +281,33 @@ out({"type": "result", "is_error": False, "result": "x"})
   await chat.send('hi');
   check('stop frees the bridge', chat.items.last.kind == 'reply',
       chat.items.last.text);
+
+  final store = ChatStore('${dir.path}/chats');
+  chat.reset();
+  chat.store = store;
+  chat.model = 'groq/llama';
+  await chat.send('remember me\nsecond line');
+  check('model flag', chat.items.last.text.contains('--model groq/llama'));
+  final saved = store.list().single;
+  check('history title', saved['title'] == 'remember me', saved);
+  final restored = Chat('t', () {}, port: port)..store = store;
+  restored.open(saved);
+  check(
+      'history restored',
+      restored.items.length == chat.items.length &&
+          restored.session == 'abcdef12-3456' &&
+          restored.model == 'groq/llama' &&
+          !restored.fullAccess);
+  restored.rename(saved, 'new name');
+  check('rename', store.list().single['title'] == 'new name');
+  restored.delete(restored.id);
+  check('delete', store.list().isEmpty && restored.items.isEmpty);
+
+  final md = parseBlocks('# T\n\ntext **b**\n- one\n2. two\n```\ncode\n# no');
+  check('markdown blocks',
+      md.map((b) => b.kind).join(',') == 'heading,text,item,item,code', md.map((b) => b.kind));
+  check('markdown spans',
+      parseSpans('a `x` **y**').map((s) => s.text).join('|') == 'a |x| |y');
 
   final bad = Chat('wrong', () {}, port: port);
   await bad.send('hi');
