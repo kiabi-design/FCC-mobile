@@ -237,16 +237,22 @@ class _FccAppState extends State<FccApp> {
           'dark' => ThemeMode.dark,
           _ => ThemeMode.system,
         },
-        home: Scaffold(
-          appBar: AppBar(title: const Text('FCC'), actions: [
+        home: SwipeMenu(
+          widget.state,
+          builder: (openMenu) => Scaffold(
+          appBar: AppBar(
+              leading: IconButton(
+                icon: const Icon(Icons.menu),
+                tooltip: 'Меню',
+                onPressed: openMenu,
+              ),
+              title: const Text('FCC'), actions: [
             IconButton(
               icon: const Icon(Icons.add_comment_outlined),
               tooltip: 'Новый чат',
               onPressed: widget.state.chat.reset,
             ),
           ]),
-          // The menu button at the top left comes with the drawer.
-          drawer: AppDrawer(widget.state),
           body: SafeArea(
             child: Column(children: [
               UpdateBanner(widget.state.updater),
@@ -260,6 +266,7 @@ class _FccAppState extends State<FccApp> {
               ),
             ]),
           ),
+        ),
         ),
       ),
     );
