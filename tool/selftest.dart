@@ -7,6 +7,7 @@ import '../lib/core/bridge_script.dart';
 import '../lib/core/chat.dart';
 import '../lib/core/config.dart';
 import '../lib/core/markdown.dart';
+import '../lib/core/progress.dart';
 import '../lib/core/server.dart';
 import '../lib/core/store.dart';
 import '../lib/core/update.dart';
@@ -308,6 +309,26 @@ out({"type": "result", "is_error": False, "result": "x"})
       md.map((b) => b.kind).join(',') == 'heading,text,item,item,code', md.map((b) => b.kind));
   check('markdown spans',
       parseSpans('a `x` **y**').map((s) => s.text).join('|') == 'a |x| |y');
+
+  final progress = TaskProgress()..start('task');
+  progress.tool({
+    'name': 'TaskCreate',
+    'id': 'a',
+    'input': {'subject': 'one'}
+  });
+  progress.result({'tool_use_id': 'a', 'content': 'Task #1 created'});
+  progress.tool({
+    'name': 'TaskUpdate',
+    'input': {'taskId': '1', 'status': 'completed'}
+  });
+  progress.tool({
+    'name': 'Bash',
+    'input': {'command': 'ls', 'description': 'List files'}
+  });
+  check('progress plan', progress.done == 1 && progress.plan.length == 1);
+  check('progress action', progress.current == 'List files');
+  check('elapsed label',
+      elapsedLabel(const Duration(seconds: 98)) == '1 мин 38 с');
 
   final bad = Chat('wrong', () {}, port: port);
   await bad.send('hi');

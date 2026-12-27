@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'diff.dart';
+import 'progress.dart';
 import 'store.dart';
 
 /// One piece of the conversation: user text, reply text, tool call or error.
@@ -53,6 +54,9 @@ class Chat {
   String title = '';
   HttpClient? _client;
 
+  /// The running task, for the indicator above the input field.
+  final progress = TaskProgress();
+
   bool get busy => _client != null;
 
   static String _newId() =>
@@ -62,6 +66,7 @@ class Chat {
   void reset() {
     stop();
     items.clear();
+    progress.clear();
     session = null;
     id = _newId();
     title = '';
@@ -70,6 +75,7 @@ class Chat {
 
   void open(Map<String, dynamic> saved) {
     stop();
+    progress.clear();
     id = saved['id'] as String;
     title = saved['title'] as String? ?? '';
     session = saved['session'] as String?;
@@ -208,6 +214,7 @@ class Chat {
       final line = shown.split('\n').first;
       title = line.length > 60 ? '${line.substring(0, 60)}…' : line;
     }
+    progress.start(shown.split('\n').first);
     _save();
     onChange();
     var finished = false;
@@ -260,7 +267,18 @@ class Chat {
           session = event['session_id'] as String;
         }
         // Messages of subagents would interleave with the main reply.
-        if (event['parent_tool_use_id'] != null) continue;
+        if (event['parent_tool_use_id'] != null) {
+          // Still shown in the indicator: the task is busy with them.
+          final content = (event['message'] as Map?)?['content'];
+          if (event['type'] == 'assistant' && content is List) {
+            for (final block in content.whereType<Map>()) {
+              if (block['type'] != 'tool_use') continue;
+              progress.tool(block, subagent: true);
+              onChange();
+            }
+          }
+          continue;
+        }
         switch (event['type']) {
           case 'system':
             final list = event['slash_commands'];
@@ -287,7 +305,9 @@ class Chat {
             final content = (event['message'] as Map?)?['content'];
             if (content is! List) break;
             for (final block in content.whereType<Map>()) {
+              if (block['type'] == 'tool_result') progress.result(block);
               if (block['type'] == 'tool_use') {
+                progress.tool(block);
                 items.add(ChatItem('tool', _describe(block),
                     id: block['id'] as String? ?? '')
                   ..diff =

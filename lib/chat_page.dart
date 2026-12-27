@@ -9,6 +9,7 @@ import 'history_page.dart';
 import 'main.dart';
 import 'markdown_view.dart';
 import 'model_dialog.dart';
+import 'task_progress.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage(this.chat, this.changes, this.config, this.listModels,
@@ -409,7 +410,7 @@ class _ChatPageState extends State<ChatPage> {
                       item(chat.items[chat.items.length - 1 - i], colors),
                 ),
         ),
-        if (chat.busy) const LinearProgressIndicator(),
+        if (chat.busy) TaskProgressView(chat, widget.changes),
         if (!widget.app.connected)
           FilledButton.tonalIcon(
             icon: widget.app.connecting
