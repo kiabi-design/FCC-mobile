@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'app_drawer.dart';
 import 'chat_page.dart';
+import 'ps4.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'core/bridge_script.dart';
@@ -69,6 +70,7 @@ class AppState extends ChangeNotifier {
 
   var tv = false;
   var connected = false;
+  late final ps4 = Ps4Monitor(this);
   var connecting = false;
 
   bool get remote => config.remoteHost.isNotEmpty;

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'history_page.dart';
 import 'main.dart';
+import 'ps4.dart';
 import 'settings_screen.dart';
 
 /// The chat list over the blurred screen. It follows the finger: swipe right
@@ -127,8 +128,21 @@ class _SwipeMenuState extends State<SwipeMenu>
           return Stack(children: [
             ListView.builder(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
-              itemCount: saved.length,
-              itemBuilder: (context, index) => ListTile(
+              itemCount: saved.length + 1,
+              itemBuilder: (context, row) {
+                if (row == 0) {
+                  return ListTile(
+                    shape: const StadiumBorder(),
+                    leading: const Icon(Icons.sports_esports_outlined),
+                    title: const Text('PS4: лог вживую'),
+                    onTap: () => push(Scaffold(
+                      appBar: AppBar(title: const Text('PS4 Klog')),
+                      body: SafeArea(child: Ps4Page(state)),
+                    )),
+                  );
+                }
+                final index = row - 1;
+                return ListTile(
                 selected: saved[index]['id'] == chat.id,
                 shape: const StadiumBorder(),
                 title: Text('${saved[index]['title']}',
@@ -141,7 +155,8 @@ class _SwipeMenuState extends State<SwipeMenu>
                 },
                 // Renaming and deleting live on the history page.
                 onLongPress: () => push(HistoryPage(chat)),
-              ),
+                );
+              },
             ),
             Positioned(
               left: 20,
